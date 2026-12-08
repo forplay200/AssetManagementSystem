@@ -72,7 +72,7 @@ exports.deactivationImpact = async (req, res) => {
     return res.json({ workspaces });
   } catch (error) {
     logger.error(error);
-    return res.status(error.status || 500).json({ message: error.status ? error.message : 'Server error' });
+    return res.status(500).json({ message: 'Server error' });
   }
 };
 

@@ -293,18 +293,6 @@ function AiEnrichment({ assetId, assetFilename, canSeeSuggestions = true, source
     finally { setBusy(''); }
   };
 
-  const updatePendingSuggestion = async (tag, replacement) => {
-    setBusy(`pending:${tag}`);
-    try {
-      await assetService.updateAiSuggestion(assetId, tag, pendingAiResult.createdAt, replacement);
-      setEditingTag(null);
-      await onRefreshAsset?.();
-      setMessage({ type: 'success', text: replacement === null ? 'Suggestion removed.' : 'Suggestion updated.' });
-    } catch (error) {
-      setMessage({ type: 'error', text: getApiError(error, 'The suggestion could not be updated.') });
-    } finally { setBusy(''); }
-  };
-
   const addRepositoryTag = async (event) => {
     event.preventDefault();
     const value = newTag.trim();

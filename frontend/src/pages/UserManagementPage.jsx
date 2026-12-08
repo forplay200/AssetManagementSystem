@@ -26,11 +26,6 @@ export default function UserManagementPage() {
   const ownerlessSequence = useRef(0);
   const closeDetails = () => { detailsSequence.current++; setDetails(emptyDetails); };
 
-  const { confirm, confirmation } = useConfirmation();
-  const listSequence = useRef(0);
-  const detailsSequence = useRef(0);
-  const closeDetails = () => { detailsSequence.current++; setDetails({ user: null, loading: false, error: '' }); };
-
   const load = useCallback(async (activeFilters = {}) => {
     const request = ++listSequence.current;
     setState((current) => ({ ...current, loading: true, error: '', unavailable: false }));

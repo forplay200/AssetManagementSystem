@@ -5,7 +5,6 @@ import ExpandableText from '../common/ExpandableText';
 import useConfirmation from '../../hooks/useConfirmation';
 import { useUnsavedChanges } from '../../context/UnsavedChangesContext';
 import { useAuth } from '../../context/AuthContext';
-import { WORKSPACE_ROLES } from '../../auth/roles';
 import { getApiError } from '../../services/api';
 import { assetService } from '../../services/assetService';
 import { formatDateTime } from '../../utils/formatters';

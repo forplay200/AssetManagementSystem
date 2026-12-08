@@ -247,7 +247,6 @@ export const assetService = {
     if (changeLog) formData.append('changeLog', changeLog);
     appendModelPackage(formData, options);
     const { data } = await api.post(`/assets/${assetId}/versions/upload`, formData, {
-      assetFileBaseVersion: options.baseContentVersionId,
       headers: { 'Content-Type': 'multipart/form-data' },
       onUploadProgress,
       timeout: /\.(mp4|webm|mov)$/i.test(file?.name || '') ? 300000 : 120000,

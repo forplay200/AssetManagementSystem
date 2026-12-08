@@ -29,21 +29,6 @@ const readFolder = value => (value === UNFILED ? UNFILED : Number(value) > 0 ? N
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const toastClass = error => `pointer-events-auto flex w-full items-center gap-3 rounded-lg border bg-zinc-900 px-4 py-3 text-sm shadow-2xl sm:w-[min(560px,calc(100vw-3rem))] ${error ? 'border-red-400/30 text-red-200' : 'border-violet-400/30 text-zinc-100'}`;
 
-const assetTypes = [
-  ['', 'All types'],
-  ['image', 'Images'],
-  ['model', '3D models'],
-  ['audio', 'Audio'],
-  ['video', 'Videos'],
-  ['text', 'Scripts & data'],
-];
-
-const assetSorts = [
-  ['newest', 'Newest upload'],
-  ['name', 'Name (A–Z)'],
-  ['size', 'Largest file first'],
-];
-
 export default function AssetsPage() {
   const { can } = usePermissions();
   const [params, setParams] = useSearchParams();
@@ -171,7 +156,7 @@ export default function AssetsPage() {
     } catch (error) {
       setFolderDownload({ id: null, name: '', error: getApiError(error, `“${target.name}” could not be downloaded.`) });
     }
-  }, [filename, page, sort, type]);
+  };
 
   // Drag and drop. Assets (one, or every selected one) go to a folder or Unfiled; a folder goes into another folder or to
   // the top level ("top"). Drop targets only accept what can really move there, so the pointer shows where a drop works.
