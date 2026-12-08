@@ -161,3 +161,13 @@ test('a status change refreshes the list of workspaces without an active Owner',
   await user.click(confirm);
   await waitFor(() => expect(userService.workspacesWithoutActiveOwner).toHaveBeenCalledTimes(2));
 });
+
+test('cancelling deactivation leaves the account active', async () => {
+  const user = userEvent.setup();
+  render(<UserManagementPage />);
+  await screen.findByText('alex');
+  await user.click(screen.getAllByRole('button', { name: 'Deactivate' })[1]);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  expect(userService.setStatus).not.toHaveBeenCalled();
+  expect(within(screen.getByRole('table')).getAllByText('Active')).toHaveLength(2);
+});

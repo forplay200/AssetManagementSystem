@@ -204,6 +204,7 @@ export default function UploadPage() {
       setStatus({ loading: false, error: getApiError(error, 'The asset could not be uploaded.') });
     }
   };
+  const isModel = file && /\.(obj|fbx)$/i.test(file.name);
 
   // A list file uses its own settings, falling back to the list defaults.
   const optionsFor = (item) => {

@@ -1,4 +1,5 @@
 const { Asset, Comment, User } = require('../models');
+const { WORKSPACE_ROLES } = require('../utils/roles');
 const logger = require('../utils/logger');
 const { belongsToWorkspace } = require('../utils/workspaceScope');
 
