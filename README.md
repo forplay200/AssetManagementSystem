@@ -25,7 +25,7 @@ Visual tagging uses the existing `openai/clip-vit-base-patch32` checkpoint with 
 
 In an asset's **AI enrichment** panel, open **Visual vocabulary** to approve a visible concept such as `katana`. Workspace Owners and Managers can select its applicable asset types and remove unused custom concepts. Use **Regenerate tags**, then **Refresh results**, to apply the current vocabulary to an existing asset.
 
-See [the vocabulary implementation and deployment notes](docs/clip-vocabulary.md) and [the Chapter 2 manual editing guide](docs/chapter2-clip-vocabulary-notes.md).
+See the vocabulary implementation and deployment notes and the Chapter 2 manual editing guide.
 
 ## Architecture
 
@@ -47,7 +47,7 @@ The system follows a microservices-inspired architecture:
 - Git
 
 Node.js versions for local development, Docker builds, and CI are aligned. See
-[the Node.js runtime update notes](docs/node-runtime.md) for security updates and rebuilding existing services.
+the Node.js runtime update notes for security updates and rebuilding existing services.
 
 ## Setup
 
@@ -128,18 +128,18 @@ Once the backend is running, visit http://localhost:3000/api-docs to view the in
 
 ## Usage
 
-Text assets support TXT, Markdown, JSON, XML, CSV, TSV, YAML, C#, JavaScript and GDScript. See [text asset formats and limits](docs/text-assets.md).
+Text assets support TXT, Markdown, JSON, XML, CSV, TSV, YAML, C#, JavaScript and GDScript. See text asset formats and limits.
 
-Static TTF and OTF fonts have protected sample previews. Static PNGs can opt into single-clip grid playback and representative-frame CLIP suggestions. See [fonts and PNG sprite sheets](docs/font-sprite-assets.md).
+Static TTF and OTF fonts have protected sample previews. Static PNGs can opt into single-clip grid playback and representative-frame CLIP suggestions. See fonts and PNG sprite sheets.
 
-Standard RGB PSD assets preserve the original and expose protected saved-composite previews and read-only layer lists. See [PSD source artwork](docs/psd-assets.md).
+Standard RGB PSD assets preserve the original and expose protected saved-composite previews and read-only layer lists. See PSD source artwork.
 
 Video assets support H.264/AAC-LC MP4 and MOV, and VP8/VP9 WebM uploads (optional
 Opus/Vorbis audio for WebM; 100 MiB, 180 seconds, 1080p in either orientation), protected current/history playback and sampled-frame
 CLIP suggestions. Suggestions require Owner/original-uploader Manager review
-before becoming searchable tags. See [video setup and validation](docs/video-assets.md)
+before becoming searchable tags. See video setup and validation
 for codec limits, migration, deployment, permissions and remaining evaluation work.
-See [expanded media formats](docs/expanded-media-formats.md) for WebP, TIFF, AAC M4A and MOV limits and AI behavior.
+See expanded media formats for WebP, TIFF, AAC M4A and MOV limits and AI behavior.
 
 1. Register a new account or log in with existing credentials.
 2. Upload assets through the interface.
