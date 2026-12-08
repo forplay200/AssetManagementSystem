@@ -1,0 +1,3 @@
+# PDF page rendering and text extraction. pypdfium2 is BSD-3-Clause/Apache-2.0; the wheel bundles PDFium
+# and its dependency licenses under pypdfium2-*.dist-info/licenses/, which must be kept with redistributed images.
+pypdfium2==5.15.2

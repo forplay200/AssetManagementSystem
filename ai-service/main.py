@@ -5,6 +5,7 @@ import json
 import hmac
 import os
 import requests
+from datetime import datetime, timezone
 
 app = FastAPI()
 
@@ -40,12 +41,14 @@ def create_job(job: JobRequest):
         info.raise_for_status()
     except requests.RequestException:
         raise HTTPException(status_code=503, detail="Asset identity could not be verified")
-    if info.json().get("mimetype") == "video/mp4":
+    if info.json().get("mimetype") in ("video/mp4", "video/webm", "video/quicktime"):
         raise HTTPException(status_code=409, detail="Video tasks must be created through the backend durable job API")
 
     payload = {
         "assetId": job.assetId,
-        "jobType": job.jobType
+        "jobType": job.jobType,
+        # Lets the backend's System Health page report how long the oldest job has waited.
+        "queuedAt": datetime.now(timezone.utc).isoformat()
     }
 
     r.lpush(

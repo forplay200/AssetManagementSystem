@@ -7,6 +7,7 @@ import WorkspaceAccountRoute from './components/auth/WorkspaceAccountRoute';
 import { ACCOUNT_ROLES, isSystemAdministrator } from './auth/roles';
 import { useAuth } from './context/AuthContext';
 import AssetDetailPage from './pages/AssetDetailPage';
+import ReviewNamesPage from './pages/ReviewNamesPage';
 import AssetsPage from './pages/AssetsPage';
 import DashboardPage from './pages/DashboardPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
@@ -17,9 +18,12 @@ import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import UploadPage from './pages/UploadPage';
 import UserManagementPage from './pages/UserManagementPage';
+import SystemHealthPage from './pages/SystemHealthPage';
 import TeamPage from './pages/TeamPage';
 import WorkspaceSetupPage from './pages/WorkspaceSetupPage';
 import NotFoundPage from './pages/NotFoundPage';
+import RecycleBinPage from './pages/RecycleBinPage';
+import WorkspaceAuditLogPage from './pages/WorkspaceAuditLogPage';
 import RouteAccessibility from './components/common/RouteAccessibility';
 
 function AuthenticatedHome() {
@@ -46,12 +50,16 @@ export default function App() {
           <Route element={<WorkspaceRoute />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/assets" element={<AssetsPage />} />
+            <Route path="/assets/review-names" element={<ReviewNamesPage />} />
             <Route path="/assets/:assetId" element={<AssetDetailPage />} />
             <Route path="/upload" element={<PermissionRoute permission="uploadAsset"><UploadPage /></PermissionRoute>} />
             <Route path="/search" element={<SearchPage />} />
             <Route path="/team" element={<TeamPage />} />
+            <Route path="/recycle-bin" element={<RecycleBinPage />} />
+            <Route path="/audit-log" element={<WorkspaceAuditLogPage />} />
           </Route>
           <Route path="/admin/users" element={<PermissionRoute permission="manageUsers"><UserManagementPage /></PermissionRoute>} />
+          <Route path="/admin/health" element={<PermissionRoute permission="manageUsers"><SystemHealthPage /></PermissionRoute>} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>

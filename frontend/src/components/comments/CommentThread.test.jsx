@@ -39,8 +39,9 @@ beforeEach(() => {
   assetService.deleteComment.mockResolvedValue({});
 });
 
-test('authorization allows Owners or authors and edited state uses timestamps', () => {
-  expect(canManageComment(mockUser, baseComment)).toBe(true);
+test('authorization allows only comment authors and edited state uses timestamps', () => {
+  expect(canManageComment(mockUser, baseComment)).toBe(false);
+  expect(canManageComment({ id: 8, teamRole: 'workspaceOwner' }, baseComment)).toBe(true);
   expect(canManageComment({ id: 8, teamRole: 'workspaceManager' }, baseComment)).toBe(true);
   expect(canManageComment({ id: 9, teamRole: 'workspaceManager' }, baseComment)).toBe(false);
   expect(canManageComment({ id: 8, teamRole: 'collaborator' }, baseComment)).toBe(true);
@@ -49,7 +50,17 @@ test('authorization allows Owners or authors and edited state uses timestamps', 
   expect(wasEdited({ ...baseComment, updatedAt: baseComment.createdAt })).toBe(false);
 });
 
-test('Owner can edit another user comment and sees the Edited indicator', async () => {
+test('Owner does not see Edit or Delete controls on another user comment', async () => {
+  render(<CommentThread assetId="42" />);
+
+  expect(await screen.findByText(/Edited/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reply' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+});
+
+test('author can edit their own comment and sees the Edited indicator', async () => {
+  mockUser = { id: 8, username: 'John Doe', teamRole: 'workspaceManager' };
   const user = userEvent.setup();
   render(<CommentThread assetId="42" />);
 
@@ -64,6 +75,7 @@ test('Owner can edit another user comment and sees the Edited indicator', async 
 });
 
 test('delete requires confirmation before calling the API', async () => {
+  mockUser = { id: 8, username: 'John Doe', teamRole: 'workspaceManager' };
   const user = userEvent.setup();
   render(<CommentThread assetId="42" />);
 

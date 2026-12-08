@@ -2,3 +2,5 @@ node_modules/
 build/
 .env
 npm-debug.log*
+# Copied from pdfjs-dist by scripts/copy-pdf-worker.js before start/build.
+public/pdfjs/

@@ -5,13 +5,12 @@ import ExpandableText from '../common/ExpandableText';
 import useConfirmation from '../../hooks/useConfirmation';
 import { useUnsavedChanges } from '../../context/UnsavedChangesContext';
 import { useAuth } from '../../context/AuthContext';
-import { WORKSPACE_ROLES } from '../../auth/roles';
 import { getApiError } from '../../services/api';
 import { assetService } from '../../services/assetService';
 import { formatDateTime } from '../../utils/formatters';
 
 export function canManageComment(user, comment) {
-  return !comment?.isDeleted && (user?.teamRole === WORKSPACE_ROLES.OWNER || Number(comment?.userId) === Number(user?.id));
+  return !comment?.isDeleted && Number(comment?.userId) === Number(user?.id);
 }
 
 export function wasEdited(comment) {

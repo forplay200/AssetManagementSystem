@@ -97,6 +97,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
     @apply overflow-hidden rounded-lg border border-white/[0.08] bg-aether-surface transition duration-200 hover:-translate-y-0.5 hover:border-violet-400/30 hover:shadow-[inset_0_0_0_1px_rgba(139,92,246,.08)];
   }
 
+  .asset-thumbnail-checkerboard {
+    background-image: conic-gradient(#27272a 25%, #18181b 0 50%, #27272a 0 75%, #18181b 0);
+    background-size: 16px 16px;
+  }
+
   .tag-chip {
     @apply max-w-full rounded border border-white/[0.08] bg-zinc-800/70 px-2 py-1 text-xs leading-5 text-zinc-300;
     overflow-wrap: anywhere;
@@ -177,3 +182,125 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+.dialog-backdrop-drawer { justify-content: flex-end; padding: 0; }
+.dialog-panel-drawer { width: min(640px, 100vw); max-width: none; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+.dialog-panel-drawer .dialog-content { flex: 1; }
+.asset-view-toggle {
+  @apply inline-flex shrink-0 items-center gap-0.5 self-start rounded-md border border-white/10 bg-zinc-950 p-0.5;
+}
+.asset-view-toggle button {
+  @apply inline-flex h-8 items-center gap-1.5 rounded px-2 text-xs font-medium text-zinc-400 hover:text-zinc-100;
+}
+.asset-view-toggle button[aria-pressed="true"] {
+  @apply bg-violet-400/15 text-violet-200;
+}
+.asset-results { container: asset-results / inline-size; }
+.asset-results [data-asset-result] { scroll-margin-top: 76px; }
+.asset-list {
+  @apply w-full table-fixed border-collapse text-left text-[13px] text-zinc-300;
+}
+.asset-list th, .asset-list td {
+  @apply border-b border-white/10 px-2;
+}
+.asset-list th {
+  @apply h-8 font-medium text-zinc-400;
+}
+.asset-list td {
+  @apply h-9;
+}
+.asset-row {
+  position: relative;
+}
+.asset-row:hover, .asset-row:focus-within {
+  @apply bg-white/[0.04];
+}
+.asset-list-sort {
+  @apply inline-flex min-h-8 max-w-full items-center gap-1 hover:text-zinc-100;
+}
+.asset-list .asset-list-type { width: 72px; }
+.asset-list .asset-list-size { width: 100px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.asset-list .asset-list-date { width: 122px; white-space: nowrap; }
+.asset-list .asset-list-match { width: 23%; }
+.asset-list .asset-list-action { width: 42px; padding: 0; text-align: center; }
+/* The checkbox sits above the row link, which covers the whole row. */
+.asset-list .asset-list-select { width: 40px; padding: 0; text-align: center; position: relative; z-index: 10; }
+.asset-row-link {
+  @apply flex min-w-0 items-center gap-2 text-zinc-100;
+}
+.asset-row-link::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.asset-row-link:focus-visible::after {
+  outline: 2px solid theme('colors.violet.400');
+  outline-offset: -2px;
+}
+.asset-row-link svg {
+  @apply shrink-0 text-violet-300;
+}
+.asset-row-name { display: flex; flex: 1; min-width: 0; }
+.asset-row-tail { display: flex; flex: 0 0 auto; justify-content: flex-end; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.asset-row-tooltip {
+  @apply pointer-events-none absolute bottom-full left-2 z-30 hidden max-w-[calc(100%-1rem)] break-all rounded border border-white/10 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 shadow;
+}
+.asset-row-link:hover .asset-row-tooltip, .asset-row-link:focus-visible .asset-row-tooltip { display: block; }
+.asset-row[data-preview-open] .asset-row-link .asset-row-tooltip { display: none; }
+.asset-hover-preview {
+  @apply pointer-events-none fixed z-40 w-64 max-w-[calc(100%-1rem)] max-h-[calc(100%-1rem)] overflow-hidden rounded-lg border border-white/10 bg-zinc-950 shadow-xl;
+}
+.asset-hover-preview-media {
+  @apply flex h-36 max-h-[40vh] items-center justify-center;
+}
+.asset-hover-preview-media img {
+  @apply h-full w-full object-contain;
+}
+.asset-hover-preview-name {
+  @apply break-all border-t border-white/10 px-2 py-1.5 text-xs text-zinc-200;
+}
+.asset-row-action {
+  @apply relative z-10 inline-flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-zinc-100;
+}
+.asset-match {
+  @apply flex min-w-0 items-center gap-1.5 text-xs text-zinc-400;
+}
+.asset-match-mobile { display: none; }
+.asset-list-skeleton-heading { height: 32px; }
+.asset-row-skeleton {
+  @apply flex h-9 animate-pulse items-center gap-4 border-t border-white/10 px-2;
+}
+.asset-row-skeleton span {
+  @apply h-2.5 w-16 rounded bg-zinc-800;
+}
+.asset-row-skeleton span:first-child { width: min(45%, 360px); margin-right: auto; }
+@container asset-results (max-width: 650px) {
+  .asset-list .asset-list-match, .asset-list .asset-list-date { display: none; }
+  .asset-match-mobile { display: block; padding-left: 24px; margin-top: 4px; }
+  .asset-row-with-match td { height: 56px; }
+}
+@container asset-results (max-width: 520px) {
+  .asset-list .asset-list-type { display: none; }
+  .asset-list .asset-list-size { width: 78px; }
+}
+@media (pointer: coarse) {
+  .asset-list td, .asset-row-skeleton, .asset-view-toggle button { min-height: 44px; height: 44px; }
+  .asset-list .asset-list-action, .asset-row-action { width: 44px; }
+  .asset-row-action { height: 44px; }
+}
+@media (pointer: coarse) {
+  @container asset-results (max-width: 650px) {
+    .asset-row-with-match td { height: 56px; }
+  }
+}
+
+@keyframes bell-ring {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(14deg); }
+  40% { transform: rotate(-12deg); }
+  60% { transform: rotate(8deg); }
+  80% { transform: rotate(-4deg); }
+}
+.animate-bell { animation: bell-ring 0.8s ease-in-out; transform-origin: 50% 0; }
+@media (prefers-reduced-motion: reduce) { .animate-bell { animation: none; } }
+

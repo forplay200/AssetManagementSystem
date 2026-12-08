@@ -27,10 +27,11 @@ function vocabularyError(message) {
 
 function getVisualAssetType(asset) {
   // Video frames share image concepts; this is a vocabulary domain, not the asset's MIME type.
-  if (asset.mimetype === 'video/mp4' || /\.mp4$/i.test(asset.filename || asset.originalname || '')) return 'image';
+  if (require('./videoPolicy').isVideo(asset) || /\.(mp4|webm|mov)$/i.test(asset.filename || asset.originalname || '')) return 'image';
   const extension = path.extname(asset.filename || asset.originalname || '').toLowerCase();
-  if (['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(extension)) return 'image';
-  if (['.obj', '.fbx'].includes(extension)) return '3d';
+  // PDF pages are rendered to images, so they use the image vocabulary.
+  if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tga', '.tif', '.tiff', '.pdf', '.psd'].includes(extension)) return 'image';
+  if (['.obj', '.fbx', '.glb'].includes(extension)) return '3d';
   return null;
 }
 

@@ -9,18 +9,242 @@ info:
     whose original Asset.userId matches the authenticated user. Shared visual
     vocabulary remains editable by both roles regardless of the asset uploader.
     Collaborators may view, preview and comment, but cannot use download APIs.
+    When ASSET_GOVERNANCE_ENABLED=true, asset mutations require a current edit
+    session and matching X-Asset-Edit-Token / X-Asset-Revision headers. Replacement
+    uploads also require X-Asset-Base-Version. Reads and comments do not take an
+    editing lease. Recycle-bin assets are excluded from normal reads and writes.
 servers:
   - url: http://localhost:3000/api
     description: Local server
 paths:
+  /auth/registration-policy:
+    get:
+      summary: Read public self-service registration mode
+      responses:
+        '200': { description: mode is open (default), invite (optional) or closed; recoveryAvailable is false }
+  /teams/current/usage:
+    get:
+      summary: Read current Workspace trial storage usage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+      responses:
+        '200': { description: enabled, workspaceBytes, workspaceLimitBytes, aiDailyLimit; no other Workspace usage is exposed }
+        '503': { description: Storage usage unavailable }
+  /teams/current/audit-events:
+    get:
+      summary: Read the Workspace management audit log
+      description: All current workspace roles see the same management feed. Personal tag, metadata, rename and AI actions are retained in Asset history but omitted here unless an Owner modifies another upload. Includes role changes, files, lifecycle and downloads. An assetId filter never bypasses this policy. Views, searches and shared vocabulary are excluded. The API has no audit editing or deletion operations.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AuditCursor'
+        - $ref: '#/components/parameters/AuditCategory'
+        - $ref: '#/components/parameters/AuditPerson'
+        - $ref: '#/components/parameters/AuditObject'
+        - $ref: '#/components/parameters/AuditResult'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - { in: query, name: assetId, schema: { type: integer, minimum: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        '200': { description: Events with actor and role snapshots, before/after values, assetAvailable and nextCursor. Deleted objects retain summaries without granting file access. }
+        '400': { description: Invalid filter or cursor }
+        '403': { description: Current workspace membership required }
+        '404': { description: Governance disabled }
+  /assets/{id}/audit-events:
+    get:
+      summary: Read this Asset's complete Activity history
+      description: Follows asset view permissions. Includes personal edits, comments and editing leases. No view or search tracking; no shared-vocabulary history. Deleted or trashed assets are unavailable here; relevant management summaries remain in the Workspace feed.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+        - $ref: '#/components/parameters/AuditCursor'
+        - $ref: '#/components/parameters/AuditCategory'
+        - $ref: '#/components/parameters/AuditPerson'
+        - $ref: '#/components/parameters/AuditObject'
+        - $ref: '#/components/parameters/AuditResult'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+      responses:
+        '200': { description: Asset events and nextCursor }
+        '400': { description: Invalid filter or cursor }
+        '403': { description: Asset view permission denied }
+        '404': { description: Asset missing or governance disabled }
+        '410': { description: Asset in recycle bin or cleanup }
+  /assets/{id}/edit-session:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/AssetId'
+    get:
+      summary: Read the current editor and lease status without acquiring a lock
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Lock status, editor identity, start and expiry. No credential or credential hash is returned. }
+    post:
+      summary: Start an exclusive editing session
+      description: Owner or original-uploader Manager. Concurrent acquisition is serialized; even another tab belonging to the same user cannot take an active session.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Session token, revision, baseContentVersionId and expiry. Keep the token private to this tab. }
+        '403': { description: Current management permission denied }
+        '409': { description: Another session holds the asset }
+    delete:
+      summary: Cancel the matching editing session
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/EditToken'
+      responses:
+        '200': { description: Released; committed edits are not reverted }
+        '409': { description: Credential belongs to another or replaced session }
+  /assets/{id}/edit-session/heartbeat:
+    post:
+      summary: Renew an active session for 30 minutes
+      description: Rechecks current membership, account status and revision. Expired credentials cannot be revived.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+        - $ref: '#/components/parameters/EditToken'
+        - $ref: '#/components/parameters/EditRevision'
+      responses:
+        '200': { description: New expiresAt }
+        '403': { description: Permission changed }
+        '409': { description: Expired, replaced or stale editing session }
+  /assets/{id}/ai-suggestions/apply:
+    post:
+      summary: Apply current pending AI suggestions in an editing transaction
+      description: Validates the pending filename and revision. This changes AI metadata and releases the editing lease; background suggestion generation alone does not overwrite current metadata.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+        - $ref: '#/components/parameters/EditToken'
+        - $ref: '#/components/parameters/EditRevision'
+      responses:
+        '200': { description: Applied metadata and updated asset }
+        '409': { description: Outdated or missing suggestions, session or revision }
+  /teams/current/recycle-bin:
+    get:
+      summary: List pending deleted assets in the current workspace
+      description: Current members see deleted assets in their workspace. Returned canRestore, canObject and canPurge flags determine available actions.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - { in: query, name: page, schema: { type: integer, minimum: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { in: query, name: cycleId, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Paginated deletion cycles with uploader, deleter, deadline, hold and cleanup status }
+        '403': { description: Current membership required }
+        '404': { description: Governance not enabled }
+  /assets/{id}/recycle-bin/{cycleId}/purge:
+    post:
+      summary: Confirm permanent deletion as the original uploader
+      description: Requires an active workspace membership and the original uploader of the asset. Queues permanent cleanup of the asset and its versions and closes recovery for the specified cycle. Requires the permanent deletion feature to be enabled.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+        - { in: path, name: cycleId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '202': { description: Permanent deletion accepted or already underway }
+        '403': { description: Permanent deletion permission denied }
+        '404': { description: Asset or deletion cycle not found }
+        '409': { description: Deletion cycle has already ended }
+        '503': { description: Permanent deletion is disabled }
+  /assets/{id}/restore:
+    post:
+      summary: Restore a recoverable deletion cycle
+      description: Requires current asset management permission. Must be within the recovery window or a paused case. Does not create a file version or change the original uploader.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cycleId]
+              properties:
+                cycleId: { type: string, format: uuid }
+      responses:
+        '200': { description: Asset restored and deletion cycle ended }
+        '403': { description: Restore permission denied }
+        '409': { description: Recovery deadline passed or cleanup started }
+  /assets/{id}/object-and-restore:
+    post:
+      summary: Original uploader objects and restores atomically
+      description: Any current-member uploader may object, including after downgrade to Collaborator. No Owner approval. Old notifications cannot restore a subsequent deletion cycle.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cycleId]
+              properties:
+                cycleId: { type: string, format: uuid }
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Objection recorded and asset restored }
+        '403': { description: Only the current-member original uploader may object }
+        '409': { description: Recovery deadline passed or cleanup started }
+  /notifications:
+    get:
+      summary: List the authenticated member's notifications in the selected workspace
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - { in: query, name: page, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200': { description: "Notifications, unread count and pagination; no other member's messages. Each notification carries cycle { status, purgeAfter, paused } with the deletion case's current state, or null." }
+        '403': { description: Current workspace membership required }
+  /notifications/{id}/read:
+    patch:
+      summary: Mark an owned notification as read
+      description: Does not approve deletion, withdraw objections or change the recovery deadline.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Read state updated where notification belongs to this member }
+  /notifications/read-all:
+    post:
+      summary: Mark every unread notification of the authenticated member in the selected workspace as read
+      description: Does not approve deletion, withdraw objections or change any recovery deadline. Other members' notifications are untouched.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+      responses:
+        '200': { description: 'Number of notifications marked read, as { read: number }' }
+        '403': { description: Current workspace membership required }
   /assets/upload:
     post:
-      summary: Upload a supported asset, including a bounded MP4 video
+      summary: Upload a supported asset, including static fonts and optional PNG sprite sheets
       description: >-
         Owner or Manager. Video is probed and opening-decoded before persistence.
-        MP4, H.264 Baseline/Main/High up to level 4.2, 8-bit yuv420p, square pixels,
-        one video track, zero or one AAC-LC mono/stereo track, no extra media tracks.
-        Maximum 50 MiB, 60 seconds, 1920 by 1080 in either orientation, 60 fps.
+        MP4 or MOV, H.264 Baseline/Main/High up to level 4.2, 8-bit yuv420p, square pixels,
+        with optional AAC-LC mono/stereo audio; or WebM with VP8 / VP9 profile 0,
+        8-bit yuv420p and optional Opus/Vorbis mono/stereo audio. One video track,
+        no extra media tracks, no transparency or HDR, known finite duration required.
+        Maximum 100 MiB, 180 seconds, 1920 by 1080 in either orientation, 60 fps.
+        Non-video main files remain limited to 50 MiB; companion quotas are unchanged.
+        WebP and TIFF images are limited to 16,777,216 decoded pixels. M4A must have a single mono or stereo AAC audio stream.
+        Text formats are TXT, MD, JSON, XML, CSV, TSV, YAML, YML, CS, JS and GD.
+        Text uploads accept UTF-8 with optional BOM and retain the original bytes.
+        Static single-font TTF and OTF files are limited to 20 MiB and do not use the AI queue.
+        A static PNG may opt in to sprite sheet processing with a JSON spriteSheet field.
+        Standard RGB 8-bit PSD is stored unchanged. Its saved composite is used for protected previews and optional CLIP tagging.
+        New jobs sample up to 45 frames using their immutable midpoint-v2 policy.
         Upload returns processing.jobId for video; AI failure does not remove the file.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/WorkspaceId' }]
@@ -33,11 +257,45 @@ paths:
               required: [asset]
               properties:
                 asset: { type: string, format: binary }
+                spriteSheet: { type: string, description: 'JSON SpriteSheetInput or null; omitted means an ordinary PNG on initial upload.' }
       responses:
         '201': { description: Asset saved and processing requested }
         '400': { description: Unsupported or invalid media; no asset or objects retained }
         '403': { description: Upload permission denied }
         '503': { description: Video uploads disabled or media tools unavailable }
+  /assets/{id}/sprite-sheet:
+    put:
+      summary: Save or disable a PNG sprite sheet grid
+      description: Requires an editing session. Validates the stored PNG, keeps the same file version, and invalidates old AI suggestions.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/AssetId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [spriteSheet]
+              properties:
+                spriteSheet:
+                  type: object
+                  nullable: true
+                  additionalProperties: false
+                  required: [frameWidth, frameHeight, startFrame, frameCount, fps, loop]
+                  properties:
+                    frameWidth: { type: integer, minimum: 1 }
+                    frameHeight: { type: integer, minimum: 1 }
+                    startFrame: { type: integer, minimum: 0, description: Zero-based PNG grid cell }
+                    frameCount: { type: integer, minimum: 1, maximum: 256 }
+                    fps: { type: integer, minimum: 1, maximum: 60 }
+                    loop: { type: boolean }
+      responses:
+        '200': { description: Saved settings and current revision }
+        '400': { description: Invalid PNG or grid; optional field identifies the setting to fix }
+        '403': { description: Workspace or ownership permission denied }
+        '409': { description: Editing session missing or revision no longer current }
   /assets/{id}/ai-jobs/current:
     get:
       summary: Read current video analysis, candidates and review state
@@ -410,7 +668,7 @@ paths:
           description: Successful login
   /auth/forgot-password:
     post:
-      summary: Create a password reset token
+      summary: Password recovery unavailable during trial
       requestBody:
         required: true
         content:
@@ -423,11 +681,11 @@ paths:
                   type: string
                   format: email
       responses:
-        '200':
-          description: Recovery request accepted
+        '503':
+          description: Email recovery is not configured; no reset credential is returned
   /auth/reset-password:
     post:
-      summary: Reset a password using a valid token
+      summary: Legacy password reset disabled during trial
       requestBody:
         required: true
         content:
@@ -440,10 +698,10 @@ paths:
                   type: string
                 password:
                   type: string
-                  minLength: 6
+                  minLength: 10
       responses:
-        '200':
-          description: Password reset successfully
+        '503':
+          description: Password reset is disabled until secure delivery is configured
   /teams:
     get:
       summary: List teams for the authenticated account
@@ -592,13 +850,68 @@ paths:
               required: [status]
               properties:
                 status: { type: string, enum: [active, inactive] }
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: Kept in the platform account history only. Required when deactivating the only active Owner of a workspace.
       responses:
         '200':
-          description: Account status updated without deleting the user
+          description: Account status updated without deleting the user; a real change writes one platform audit event
         '400':
-          description: Invalid status or attempted self-deactivation
+          description: Invalid status, reason too long, attempted self-deactivation, or REASON_REQUIRED (response includes `workspaces` that would lose their last active Owner)
         '404':
           description: User not found
+  /users/{id}/deactivation-impact:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+    get:
+      summary: Workspaces that would have no active Owner if this account were deactivated (System Administrator only)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: "`{ workspaces: [{ id, name, memberCount }] }`; empty for inactive accounts"
+        '404':
+          description: User not found
+  /users/{id}/audit-events:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+    get:
+      summary: Platform account history for this account, newest first, at most 50 events (System Administrator only)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Platform audit events (action, actor, before/after, reason, details, occurredAt)
+        '404':
+          description: User not found
+  /admin/workspaces/without-active-owner:
+    get:
+      summary: Workspaces where no Owner can sign in, with their inactive Owners (System Administrator only)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: "`[{ id, name, memberCount, owners: [{ id, username, isActive }] }]`"
+  /admin/system-health:
+    get:
+      summary: AI worker heartbeat, AI queue size and oldest wait, and core service checks (System Administrator only)
+      description: Reports counts, times and job types only; never asset IDs, file names or workspace content.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: "`{ checkedAt, thresholds, services: { database, redis, storage, aiService }, aiWorker: { status, online, workers, lastHeartbeatAt, heartbeatAgeSeconds }, queue: { status, waiting, oldestQueuedAt, oldestWaitSeconds }, summary: { level, issues } }`"
+        '403':
+          description: Not a System Administrator
   /assets/{id}/details:
     get:
       summary: Get authenticated asset details including ownership
@@ -613,6 +926,28 @@ paths:
       responses:
         '200':
           description: Asset details
+  /assets/creators:
+    get:
+      summary: List uploaders who still have assets in the current workspace library
+      description: Includes former members while at least one of their assets remains in the library (recycle-bin assets excluded when governance is on). Used to populate the Search creator filter.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Uploaders sorted by username
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  creators:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        username: { type: string }
+                        member: { type: boolean, description: Whether the uploader is still a member of the workspace }
   /assets/search:
     get:
       summary: Search and filter assets
@@ -641,14 +976,32 @@ paths:
           description: Comma-separated repository tags
         - in: query
           name: type
-          schema: { type: string, enum: [image, audio, video, text, model] }
+          schema: { type: string, enum: [image, audio, video, model, fonts, documents, data, scripts, text] }
+          description: fonts (TTF/OTF), documents (TXT/MD), data (JSON/XML/CSV/TSV/YAML/YML), scripts (CS/JS/GD); text is a legacy alias for the three text categories.
         - in: query
           name: date
           schema: { type: string, format: date }
+          description: Legacy single UTC day filter, used when neither upload timestamp bound is supplied.
+        - in: query
+          name: uploadedFrom
+          schema: { type: string, format: date-time }
+          description: Inclusive UTC upload timestamp (ISO 8601 with Z).
+        - in: query
+          name: uploadedBefore
+          schema: { type: string, format: date-time }
+          description: Exclusive UTC upload timestamp (ISO 8601 with Z).
         - in: query
           name: creator
           schema: { type: string }
           description: User ID or username text
+        - in: query
+          name: sort
+          schema: { type: string, enum: [newest, name, size] }
+          description: Sort by upload date, display name or total file/package size. Omit to use AI relevance for q, or upload date otherwise.
+        - in: query
+          name: direction
+          schema: { type: string, enum: [asc, desc] }
+          description: Direction of the explicit sort. Defaults to ascending for name and descending for upload date or size.
         - in: query
           name: page
           schema: { type: integer, minimum: 1, default: 1 }
@@ -657,7 +1010,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
       responses:
         '200':
-          description: Paginated matching assets
+          description: Paginated assets. Text filters include a bounded matches array and the total distinct matchCount for each asset.
   /assets/{assetId}/tags:
     parameters:
       - in: path
@@ -791,8 +1144,8 @@ paths:
           description: Asset not found
   /assets/{id}:
     delete:
-      summary: Delete an asset and its complete current and historical files
-      description: Requires Workspace Owner or the original uploader with Workspace Manager membership in the active workspace.
+      summary: Move an asset to the recycle bin when governance is enabled
+      description: Requires Workspace Owner or original-uploader Manager. Governance mode atomically retains files for seven days, notifies the original uploader, records audit and invalidates editing sessions. A reason is required for another uploader's asset. Another valid editing session blocks deletion; provide matching editing credentials if holding a session. Legacy mode retains direct physical deletion.
       security:
         - bearerAuth: []
       parameters:
@@ -801,10 +1154,21 @@ paths:
           name: id
           required: true
           schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 1000 }
+                recycleBinOnly: { type: boolean, description: Reject the request if the recycle bin is unavailable. }
       responses:
-        '200': { description: Asset deleted }
+        '200': { description: Deletion cycle and deadline in governance mode; deleted in legacy mode }
+        '400': { description: Missing or invalid deletion reason }
         '403': { description: Asset ownership or workspace permission denied }
         '404': { description: Asset not found }
+        '409': { description: Conflicting editing session or revision, or requested recycle bin is unavailable }
+        '410': { description: Asset already in recycle bin }
   /assets/{id}/metadata:
     put:
       summary: Update editable metadata while retaining server-owned video information
@@ -921,6 +1285,47 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    EditToken:
+      in: header
+      name: X-Asset-Edit-Token
+      required: true
+      schema: { type: string }
+    EditRevision:
+      in: header
+      name: X-Asset-Revision
+      required: true
+      schema: { type: integer, minimum: 0 }
+    AuditCursor:
+      in: query
+      name: cursor
+      schema: { type: string }
+      description: Opaque nextCursor from the previous response; keep the same filters.
+    AuditCategory:
+      in: query
+      name: category
+      schema: { type: string, enum: [workspace, content, versions, recycle, downloads, comments, locks] }
+    AuditPerson:
+      in: query
+      name: actorName
+      schema: { type: string, maxLength: 200 }
+      description: Literal case-insensitive substring of the recorded actor name.
+    AuditObject:
+      in: query
+      name: targetName
+      schema: { type: string, maxLength: 200 }
+      description: Literal case-insensitive substring of the recorded object name.
+    AuditResult:
+      in: query
+      name: result
+      schema: { type: string, enum: [success, requested, completed, interrupted, failed, denied] }
+    AuditFrom:
+      in: query
+      name: from
+      schema: { type: string, format: date-time }
+    AuditTo:
+      in: query
+      name: to
+      schema: { type: string, format: date-time }
     AssetId:
       in: path
       name: id
@@ -1023,7 +1428,12 @@ components:
         password:
           type: string
           format: password
-          example: secret123
+          minLength: 10
+          maxLength: 72
+          example: a-long-test-password
+        inviteCode:
+          type: string
+          description: Optional shared trial access code; required only when registration mode is invite
     UserLogin:
       type: object
       required:
@@ -1037,4 +1447,6 @@ components:
         password:
           type: string
           format: password
-          example: secret123
+          minLength: 10
+          maxLength: 72
+          example: a-long-test-password

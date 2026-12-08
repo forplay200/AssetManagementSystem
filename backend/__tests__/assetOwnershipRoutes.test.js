@@ -4,18 +4,20 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const fs = require('node:fs');
 const { Readable } = require('node:stream');
+const sharp = require('sharp');
 
-let assets, versions, accounts, memberships, tags, comments, concepts, effects, nextId, teams, storageReads, aiJobs;
+let assets, versions, accounts, memberships, tags, comments, concepts, effects, nextId, teams, storageReads, aiJobs, thumbnailSources;
 function reset() {
   aiJobs = new Map();
+  thumbnailSources = new Map();
   teams = new Map([[8, { id: 8, name: 'Studio', inviteCode: 'SECRET', async save(options) { effects.push({ teamFields: options.fields }); } }]]);
   effects = []; storageReads = []; nextId = 50; versions = [];
-  accounts = new Map([1, 2, 3, 4, 5, 6].map(id => [id, { id, role: id === 6 ? 'systemAdministrator' : 'user', isActive: true }]));
+  accounts = new Map([1, 2, 3, 4, 5, 6].map(id => [id, { id, username: 'member' + id, role: id === 6 ? 'systemAdministrator' : 'user', isActive: true }]));
   memberships = new Map([[1, 'workspaceOwner'], [2, 'workspaceManager'], [3, 'workspaceManager'], [4, 'collaborator'], [6, 'workspaceOwner']]);
   tags = [{ id: 1, name: 'shared' }]; comments = new Map(); concepts = [{ id: 10, workspaceId: 8 }, { id: 11, workspaceId: 9 }];
   assets = new Map([1, 2, 3].map(id => [id, {
     id, userId: id, workspaceId: 8, filename: 'original-' + id + '.obj', path: 'original-' + id + '.obj', originalname: 'model.obj', mimetype: 'model/obj', size: 40,
-    metadata: { label: 'original', ai: { semanticTags: ['car'] } }, tagIds: [1],
+    metadata: { label: 'original', ai: { semanticTags: ['car'] } }, tagIds: [1], lifecycleState: 'active',
     packageManifest: { packageId: 'package-' + id, files: [{ id: 'main', objectKey: 'original-' + id + '.obj', kind: 'source', path: 'model.obj' }, { id: 'texture', objectKey: 'texture-' + id + '.png', kind: 'texture', path: 'texture.png' }] },
     async save(options) { effects.push('asset.save'); if (options?.fields) effects.push({ assetFields: options.fields }); },
     async destroy() { effects.push('asset.destroy'); assets.delete(this.id); },
@@ -26,13 +28,17 @@ function reset() {
   }]));
 }
 const models = {
+  AssetDocumentPage: { async destroy() { return 0; } },
   AssetAiJob: {
     async create(values) { const job = { ...values, async update(next) { Object.assign(this, next); } }; aiJobs.set(job.id, job); return job; },
     async findByPk(id) { return aiJobs.get(id); },
     async findAll({ where = {} } = {}) { return [...aiJobs.values()].filter(j => where.assetId === undefined || String(j.assetId) === String(where.assetId)); }
   },
   sequelize: { transaction: callback => callback({ LOCK: { UPDATE: 'UPDATE' } }), async query() {} },
-  User: { async findByPk(id) { return accounts.get(Number(id)); } },
+  User: {
+    async findByPk(id) { return accounts.get(Number(id)); },
+    async findAll({ where }) { return where.id.map(id => accounts.get(id)).filter(Boolean); }
+  },
   Team: { async findByPk(id) { return teams.get(Number(id)); } },
   TeamMember: { async findOne({ where }) { const role = where.teamId === 8 && memberships.get(Number(where.userId)); return role ? { teamId: 8, role } : null; } },
   Asset: {
@@ -75,7 +81,7 @@ mockModule('../src/utils/clipVocabulary', {
 mockModule('../src/utils/minioClient', { BUCKET_NAME: 'assets', minioClient: {
   async fPutObject(_bucket, _key, file) { assert.ok(fs.existsSync(file)); effects.push('minio.put'); },
   async copyObject() { effects.push('minio.copy'); }, async removeObject(_bucket, key) { effects.push('minio.remove:' + key); },
-  async getObject(_bucket, key) { storageReads.push(key); return Readable.from([Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')]); },
+  async getObject(_bucket, key) { storageReads.push(key); return Readable.from([thumbnailSources.get(key) || Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')]); },
   async putObject(_bucket, key) { effects.push('minio.put:' + key); },
   async *listObjectsV2() {}
 } });
@@ -95,9 +101,52 @@ async function request(userId, method, path, body, extraHeaders = {}) {
   let payload = body;
   if (body && typeof body === 'object' && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
   const response = await fetch(base + '/api' + path, { method, headers, body: payload });
+  if (response.headers.get('content-type') === 'image/webp') {
+    return { status: response.status, data: Buffer.from(await response.arrayBuffer()), cacheControl: response.headers.get('cache-control') };
+  }
   const text = await response.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
   return { status: response.status, data };
 }
+
+test('image thumbnails are small, transparent and cached only behind workspace access', async () => {
+  const asset = Object.assign(assets.get(2), {
+    filename: 'thumbnail-image.png', originalname: 'large.png', mimetype: 'image/png',
+  });
+  thumbnailSources.set(asset.filename, await sharp({
+    create: { width: 1600, height: 1000, channels: 4, background: '#17364880' }
+  }).png().toBuffer());
+  assert.equal((await request(4, 'GET', '/assets/1/thumbnail')).status, 404);
+  const first = await request(4, 'GET', '/assets/2/thumbnail');
+  assert.equal(first.status, 200);
+  assert.equal(first.cacheControl, 'private, no-store');
+  const info = await sharp(first.data).metadata();
+  assert.deepEqual([info.format, info.width, info.height, info.hasAlpha], ['webp', 307, 192, true]);
+  assert.deepEqual((await request(4, 'GET', '/assets/2/thumbnail')).data, first.data);
+  asset.workspaceId = 9;
+  assert.equal((await request(4, 'GET', '/assets/2/thumbnail')).status, 403);
+  assert.deepEqual(storageReads, ['thumbnail-image.png']);
+});
+
+test('video thumbnails use only a succeeded frame for the current file', async () => {
+  const asset = Object.assign(assets.get(2), {
+    filename: 'thumbnail-video.mp4', mimetype: 'video/mp4', currentAiJobId: 'thumbnail-job',
+  });
+  const job = { assetId: 2, workspaceId: 8, sourceFilename: asset.filename,
+    status: 'queued', output: { frames: [{ key: 'thumbnail-frame.jpg' }] } };
+  aiJobs.set(asset.currentAiJobId, job);
+  thumbnailSources.set('thumbnail-frame.jpg', await sharp({
+    create: { width: 640, height: 360, channels: 3, background: '#91e7f0' }
+  }).jpeg().toBuffer());
+  assert.equal((await request(4, 'GET', '/assets/2/thumbnail')).status, 404);
+  job.status = 'succeeded';
+  const result = await request(4, 'GET', '/assets/2/thumbnail');
+  assert.equal(result.status, 200);
+  const info = await sharp(result.data).metadata();
+  assert.deepEqual([info.width, info.height], [320, 180]);
+  asset.filename = 'replacement.mp4';
+  assert.equal((await request(4, 'GET', '/assets/2/thumbnail')).status, 404);
+  assert.deepEqual(storageReads, ['thumbnail-frame.jpg']);
+});
 function replacement() {
   const form = new FormData(); form.append('asset', new Blob(['replacement']), 'updated.txt'); form.append('changeLog', 'Changed'); form.append('userId', '99'); return form;
 }
@@ -185,7 +234,8 @@ test('comments on another uploader asset remain available; uploader cannot moder
   const own = [...comments.keys()][0];
   assert.equal((await request(2, 'PUT', '/comments/' + own, { content: 'Edited' })).status, 200);
   assert.equal((await request(3, 'PUT', '/comments/' + own, { content: 'Blocked uploader edit' })).status, 403);
-  assert.equal((await request(1, 'PUT', '/comments/' + own, { content: 'Owner moderation' })).status, 200);
+  assert.equal((await request(1, 'PUT', '/comments/' + own, { content: 'Blocked owner edit' })).status, 403);
+  assert.equal((await request(1, 'DELETE', '/comments/' + own)).status, 403);
   assert.equal((await request(4, 'POST', '/assets/3/comments', { content: 'Collaborator reply', parentId: own })).status, 201);
 });
 test('delete removes the owned complete package and preserved versions only', async () => {
@@ -209,11 +259,11 @@ test('browser tokens cannot write worker results; valid worker can finish, stale
 test('renaming writes only displayName and preserves file, ownership, package and version data', async () => {
   const asset = assets.get(2), before = { ...asset };
   const result = await request(2, 'PATCH', '/assets/2/name', { displayName: '  主角 🐧  ', userId: 99, workspaceId: 9, originalname: 'evil.fbx', filename: 'evil', metadata: {} });
-  assert.equal(result.status, 200); assert.equal(result.data.asset.displayName, '主角 🐧');
+  assert.equal(result.status, 200); assert.equal(result.data.asset.displayName, '主角 🐧.obj');
   assert.deepEqual(effects, ['asset.save', { assetFields: ['displayName'] }]);
   for (const key of ['userId', 'workspaceId', 'originalname', 'filename', 'metadata', 'packageManifest', 'path']) assert.deepEqual(asset[key], before[key]);
   effects = []; assert.equal((await request(2, 'PATCH', '/assets/2/name', { displayName: '主角 🐧' })).status, 200); assert.deepEqual(effects, []);
-  assert.equal((await request(2, 'POST', '/assets/2/versions/upload', replacement())).data.asset.displayName, '主角 🐧');
+  assert.equal((await request(2, 'POST', '/assets/2/versions/upload', replacement())).data.asset.displayName, '主角 🐧.obj');
   assert.equal(versions[0].originalName, 'model.obj');
 });
 test('asset rename is refused after downgrade, removal, inactivity, admin and cross-workspace access', async () => {
@@ -240,7 +290,9 @@ test('rename endpoints validate raw controls, type and trimmed UTF-16 length wit
       const result = await request(1, 'PATCH', path, { [field]: value });
       assert.equal(result.status, 400, JSON.stringify(value)); assert.equal(result.data.errors[0].field, field); assert.deepEqual(effects, []);
     }
-    for (const value of ['a'.repeat(min), 'a'.repeat(max), '🐧'.repeat(max / 2), '  中文 标点!  ']) {
+    // Asset names keep their ".obj" extension, which counts towards the 200-character limit.
+    const room = field === 'displayName' ? max - '.obj'.length : max;
+    for (const value of ['a'.repeat(min), 'a'.repeat(room), '🐧'.repeat(Math.floor(room / 2)), '  中文 标点!  ']) {
       assert.equal((await request(1, 'PATCH', path, { [field]: value })).status, 200); effects = [];
     }
   }
@@ -296,6 +348,21 @@ test('version preview stays inline for all viewing roles and ignores download-li
     assert.equal(response.headers.get('content-type'), 'model/obj'); await response.text();
     assert.deepEqual(storageReads, ['legacy.obj']);
   }
+});
+test('version attribution separates current submitter, historical submitter and snapshot saver', async () => {
+  Object.assign(assets.get(3), { fileSubmittedBy: 2, fileSubmittedAt: '2026-11-09T09:00:03.000Z' });
+  versions.push(
+    { id: 40, assetId: 3, createdBy: 1, submittedBy: 3, submittedAt: '2026-11-09T08:00:01.000Z', createdAt: '2026-11-09T08:00:02.000Z' },
+    { id: 41, assetId: 3, createdBy: 99, submittedBy: null }
+  );
+  const current = await request(4, 'GET', '/assets/3/details');
+  assert.equal(current.status, 200);
+  assert.equal(current.data.fileSubmittedByName, 'member2');
+  const history = await request(4, 'GET', '/assets/3/versions');
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.data.map(version => [version.createdByName, version.submittedByName]), [['member1', 'member3'], [null, null]]);
+  const snapshot = await request(4, 'GET', '/assets/3/versions/40');
+  assert.deepEqual(snapshot.data, history.data[0]);
 });
 test('version previews validate both asset and version ownership before reading storage', async () => {
   downloadFixture(false);
@@ -402,7 +469,7 @@ test('internal video endpoints reject browser tokens and valid worker credential
 test('video completion re-encodes bounded evidence and duplicate acknowledgement performs no extra storage writes', async () => {
   const job = await videoTask(); const claim = await videoService.claim(2, job.id, job.sourceFilename);
   const jpeg = await require('sharp')({ create: { width: 8, height: 8, channels: 3, background: 'blue' } }).jpeg().toBuffer();
-  const payload = { output: { candidates: [], frames: [{ id: 'f0', timeSeconds: 1, jpegBase64: jpeg.toString('base64') }], sampling: { requestedCount: 2, decodedCount: 2, times: [1, 3] }, elapsedSeconds: 0.5 } };
+  const payload = { output: { candidates: [], frames: [{ id: 'f0', timeSeconds: 1, jpegBase64: jpeg.toString('base64') }], sampling: { requestedCount: 2, decodedCount: 2, times: [1, 3], requestIndices: [0, 1] }, elapsedSeconds: 0.5 } };
   const result = await videoService.complete(2, job.id, claim.leaseToken, payload);
   assert.equal(result.status, 'succeeded'); assert.equal(result.frames[0].key, undefined); assert.equal(result.frames[0].mime, 'image/jpeg');
   assert.deepEqual(assets.get(2).metadata.ai.videoTags, []);
@@ -417,4 +484,37 @@ test('video rejects malformed result sizes, frame times and failed sampling with
   const job = await videoTask(); const claim = await videoService.claim(2, job.id, job.sourceFilename);
   assert.equal((await videoService.complete(2, job.id, claim.leaseToken, { error: true, retryable: true })).status, 'queued');
   assert.equal(job.output, undefined);
+});
+
+test('new sampling snapshots cap at 45, old jobs retain 30, and callbacks bind evidence to real sampling indices', async () => {
+  const { samplingTimes } = require('../src/utils/videoPolicy');
+  const job = await videoTask();
+  assert.deepEqual(job.input.sampling, { version: 'midpoint-v2', maxFrames: 45, intervalSeconds: 2 });
+  assert.equal(job.input.processing.deadlineSeconds, 300);
+  for (const [version, maxFrames] of [['midpoint-v1', 30], ['midpoint-v2', 45]]) {
+    const policy = { version, maxFrames, intervalSeconds: 2 }, times = samplingTimes(180, policy);
+    const payload = { candidates: [], frames: [{ id: 'f0', timeSeconds: times[0], jpegBase64: 'jpeg' }], sampling: { requestedCount: times.length, decodedCount: times.length, times, requestIndices: times.map((_, i) => i) } };
+    assert.equal(videoService.validateOutput(payload, 180, policy).sampling.requestedCount, maxFrames);
+    for (const mutate of [
+      p => p.sampling.requestedCount++, p => p.sampling.times[1] = p.sampling.times[0],
+      p => p.frames[0].timeSeconds = 0, p => p.frames[0].id = 'f99',
+      ...(version === 'midpoint-v2' ? [p => p.sampling.requestIndices[1] = 0, p => p.sampling.times[1] = times[1] - 1] : [])
+    ]) { const bad = structuredClone(payload); mutate(bad); assert.throws(() => videoService.validateOutput(bad, 180, policy), e => e.status === 400); }
+  }
+});
+test('WebM uses the same durable jobs, role checks, legacy callback refusal and collaborator preview/download split', async () => {
+  const asset = videoFixture(); asset.filename = 'immutable.webm'; asset.originalname = 'clip.webm'; asset.mimetype = 'video/webm'; asset.metadata.media.container = 'webm';
+  const job = await models.sequelize.transaction(t => videoService.create(asset, 2, t));
+  assert.ok(job); assert.equal(job.input.media.container, 'webm');
+  assert.equal((await request(4, 'GET', '/assets/preview/2')).status, 200);
+  assert.equal((await request(4, 'GET', '/assets/download/2')).status, 403);
+  assert.equal((await request(3, 'POST', '/assets/ai/job', { assetId: 2, jobType: 'auto_tag' })).status, 403);
+  assert.equal((await request(4, 'GET', '/assets/2/ai-jobs/current')).status, 200);
+});
+
+test('an asset name over 200 characters once its extension is added is refused without saving', async () => {
+  effects = [];
+  const result = await request(1, 'PATCH', '/assets/1/name', { displayName: 'a'.repeat(198) });
+  assert.equal(result.status, 400);
+  assert.deepEqual(effects, []);
 });

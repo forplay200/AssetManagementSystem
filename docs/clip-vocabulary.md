@@ -3,7 +3,8 @@
 ## Implemented behaviour
 
 - The checkpoint remains `openai/clip-vit-base-patch32`; no training or replacement model is introduced.
-- `backend/data/clip-vocabulary.json` defines core release `1.0.0`: 93 image concepts, including 67 entity concepts for 3D previews. Each entry includes a stable ID, canonical name, aliases, category, facet, applicable asset types, description and source.
+- `backend/data/clip-vocabulary.json` defines core release `1.1.0` with 103 concepts for images and video frames, including 69 content concepts for 3D previews. Each entry includes a stable ID, canonical name, aliases, category, facet, applicable asset types, description and source.
+- Release `1.1.0` adds drone, keycard, signal beacon, outpost, snowy landscape, icon atlas, loading screen, game HUD, equipment codex and sci-fi. Supply crate and supply cache resolve to the existing `crate` concept.
 - The initial core is project curated. WordNet enrichment is a separate, optional preparation step; this release does not claim to have imported the full WordNet corpus.
 - The backend combines the core with `ClipVocabularyEntries` from the current asset's workspace and supplies a snapshot through the authenticated internal asset-info endpoint. Workers share the backend's vocabulary definition.
 - New workspace concepts require explicit human confirmation by a `workspaceOwner` or `workspaceManager`. Adding or accepting a repository tag alone does not add it to the CLIP vocabulary.
@@ -27,9 +28,7 @@ docker compose up -d --build backend ai-service ai-worker frontend
 
 The current backend startup uses Sequelize synchronisation, which creates the new vocabulary table. The rebuild uses the existing PostgreSQL and MinIO named volumes. This change does not rewrite stored accounts, assets or repository-tag associations.
 
-Existing AI metadata remains available until an asset is processed again. For an existing image or model, choose **Regenerate tags** and then **Refresh results** after processing. Accepted repository tags remain independent of regenerated suggestions.
-
-No Docker rebuild, model inference or automated tests were run as part of this implementation.
+Existing AI metadata remains available until an asset is processed again. Choose **Regenerate tags** for an existing image or model, then **Refresh results** after processing. For video, choose **Regenerate video suggestions** to create a job using the current vocabulary. Accepted repository tags remain independent of regenerated suggestions.
 
 ## Add a workspace concept
 
@@ -51,7 +50,7 @@ The optional `ai-service/vocabulary_tools.py` command prepares a separate candid
 Example from a Python environment with the AI service requirements installed:
 
 ```powershell
-python ai-service/vocabulary_tools.py --input backend/data/clip-vocabulary.json --output backend/data/clip-vocabulary.next.json --version 1.1.0 --synset car.n.01 --synset dog.n.01 --download-wordnet
+python ai-service/vocabulary_tools.py --input backend/data/clip-vocabulary.json --output backend/data/clip-vocabulary.next.json --version 1.2.0 --synset car.n.01 --synset dog.n.01 --download-wordnet
 ```
 
 This example enriches existing car/dog records; it does not activate the candidate output automatically. Inspect the selected senses and resulting aliases before publishing it as the active core. `--download-wordnet` is a preparation-only option. Subsequent commands can use an already installed corpus through `NLTK_DATA`. Image/3D matching never queries WordNet or downloads its corpus at inference time.

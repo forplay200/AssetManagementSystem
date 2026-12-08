@@ -7,7 +7,17 @@ const states = {
   ok: { label: 'Services operational', icon: CheckCircle2, iconClass: 'text-emerald-400', dotClass: 'bg-aether-success shadow-[0_0_8px_rgba(16,185,129,.5)]' },
   degraded: { label: 'Services degraded', icon: AlertCircle, iconClass: 'text-amber-300', dotClass: 'bg-amber-400' },
   offline: { label: 'Backend unavailable', icon: WifiOff, iconClass: 'text-red-300', dotClass: 'bg-red-400' },
+  aiOffline: { label: 'AI results delayed', icon: AlertCircle, iconClass: 'text-amber-300', dotClass: 'bg-amber-400', hint: 'The AI worker is not responding. Uploads are saved, and AI results will appear once it is back.' },
+  aiStarting: { label: 'AI starting up', icon: AlertCircle, iconClass: 'text-amber-300', dotClass: 'bg-amber-400', hint: 'The AI worker is loading its models. AI results will begin shortly.' },
 };
+
+// Core services decide whether the system is up; an AI worker that is down or still loading only delays AI results.
+export function statusFor(health) {
+  if (health?.status !== 'ok') return 'degraded';
+  if (health.ai?.worker === 'offline') return 'aiOffline';
+  if (health.ai?.worker === 'starting') return 'aiStarting';
+  return 'ok';
+}
 
 export default function SystemStatus() {
   const [status, setStatus] = useState({ state: 'checking', health: null });
@@ -16,7 +26,7 @@ export default function SystemStatus() {
     setStatus((current) => ({ ...current, state: 'checking' }));
     try {
       const health = await healthService.check();
-      setStatus({ state: health.status === 'ok' ? 'ok' : 'degraded', health });
+      setStatus({ state: statusFor(health), health });
     } catch {
       setStatus({ state: 'offline', health: null });
     }
@@ -30,7 +40,9 @@ export default function SystemStatus() {
 
   const current = states[status.state];
   const Icon = current.icon;
-  const details = status.health?.services ? Object.entries(status.health.services).map(([name, value]) => `${name}: ${value.status}`).join(' · ') : current.label;
+  const services = status.health?.services ? Object.entries(status.health.services).map(([name, value]) => `${name}: ${value.status}`) : [];
+  if (status.health?.ai?.worker) services.push(`ai worker: ${status.health.ai.worker}`);
+  const details = [services.length ? services.join(' · ') : current.label, current.hint].filter(Boolean).join(' — ');
 
   return (
     <div className="rounded border border-white/[0.06] bg-black/15 p-3" aria-live="polite" title={details}>

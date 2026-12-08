@@ -1,0 +1,13 @@
+{
+  "txt": ["documents", "text/plain"],
+  "md": ["documents", "text/markdown"],
+  "json": ["data", "application/json"],
+  "xml": ["data", "application/xml"],
+  "csv": ["data", "text/csv"],
+  "tsv": ["data", "text/tab-separated-values"],
+  "yaml": ["data", "application/yaml"],
+  "yml": ["data", "application/yaml"],
+  "cs": ["scripts", "text/x-csharp"],
+  "js": ["scripts", "text/javascript"],
+  "gd": ["scripts", "text/x-gdscript"]
+}

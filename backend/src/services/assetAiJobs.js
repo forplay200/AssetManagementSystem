@@ -8,13 +8,14 @@ const { getVocabularySnapshot, normalizeTagName, canonicalizeTagName } = require
 const logger = require('../utils/logger');
 const ACTIVE = ['queued', 'processing'];
 const fail = (message, status = 409) => Object.assign(new Error(message), { status });
-const isVideo = asset => asset?.mimetype === 'video/mp4';
+const { isVideo, SAMPLING, LEGACY_SAMPLING, samplingTimes, TASK_SECONDS } = require('../utils/videoPolicy');
 
 // Every mutation locks Asset before Job, including review and version replacement.
 async function locked(assetId, jobId, action) {
   return db.sequelize.transaction(async transaction => {
     const asset = await db.Asset.findByPk(assetId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!asset) throw fail('Asset no longer exists.', 410);
+    if (require('./assetEditSessions').enabled() && asset.lifecycleState !== 'active') throw fail('Asset is not active.', 410);
     const job = await db.AssetAiJob.findByPk(jobId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!job || String(job.assetId) !== String(assetId) || job.workspaceId !== asset.workspaceId) throw fail('Job not found.', 404);
     if (!isVideo(asset) || asset.currentAiJobId !== job.id || asset.filename !== job.sourceFilename) throw fail('This analysis was replaced by a newer file or task.');
@@ -23,7 +24,7 @@ async function locked(assetId, jobId, action) {
 }
 function validLease(job, token) {
   if (job.status !== 'processing' || !token || job.leaseToken !== token || new Date(job.leaseExpiresAt) <= new Date()
-    || Date.now() - new Date(job.startedAt).getTime() > 300000) throw fail('The processing lease expired or was replaced.');
+    || Date.now() - new Date(job.startedAt).getTime() > TASK_SECONDS * 1000) throw fail('The processing lease expired or was replaced.');
 }
 async function supersede(asset, transaction, status = 'superseded') {
   if (!asset.currentAiJobId) return;
@@ -37,12 +38,14 @@ async function create(asset, requestedBy, transaction, regenerate = false) {
     const current = await db.AssetAiJob.findByPk(asset.currentAiJobId, { transaction, lock: transaction.LOCK.UPDATE });
     if (current && ACTIVE.includes(current.status) && current.sourceFilename === asset.filename) return current;
   }
+  try { await require('./resourceQuota').ai(db, requestedBy, transaction); }
+  catch (error) { if (!regenerate && error.status === 429) return null; throw error; }
   await supersede(asset, transaction);
   const vocabulary = await getVocabularySnapshot(asset.workspaceId, 'image');
   const job = await db.AssetAiJob.create({ id: crypto.randomUUID(), assetId: asset.id, workspaceId: asset.workspaceId,
     sourceFilename: asset.filename, requestedBy, jobType: 'video_visual_tags', status: 'queued', stage: 'waiting', attempt: 0,
     input: { vocabulary, model: 'openai/clip-vit-base-patch32', media: asset.metadata.media, size: asset.size,
-      sampling: { version: 'midpoint-v1', intervalSeconds: 2, maxFrames: 30 },
+      sampling: { ...SAMPLING }, processing: { deadlineSeconds: TASK_SECONDS },
       aggregation: { version: 'facet-max-v1', maxCandidates: 10, maxEvidence: 10,
         minimumSimilarity: Number(process.env.CLIP_IMAGE_MIN_SIMILARITY || 0.25), maximumScoreGap: Number(process.env.CLIP_MAX_SCORE_GAP || 0.04) } }
   }, { transaction });
@@ -56,7 +59,7 @@ async function dispatch(job) {
   try {
     // Avoid waiting forever for Redis's offline queue after a successful upload.
     if (redis.isReady === false) throw new Error('Queue unavailable');
-    await redis.lPush('ai_jobs', JSON.stringify({ jobId: job.id, assetId: job.assetId, sourceFilename: job.sourceFilename, jobType: 'video_visual_tags' }));
+    await require('./resourceQuota').enqueue(redis, { jobId: job.id, assetId: job.assetId, sourceFilename: job.sourceFilename, jobType: 'video_visual_tags' });
     await job.update({ dispatchedAt: new Date() });
   } catch (error) { logger.error(error); }
 }
@@ -84,24 +87,38 @@ async function heartbeat(assetId, jobId, token, stage) {
     return { status: job.status };
   });
 }
-function validateOutput(output, duration) {
+function validateOutput(output, duration, policy = LEGACY_SAMPLING) {
+  let requested;
+  try { requested = samplingTimes(duration, policy); } catch { throw fail('Invalid sampling policy.', 400); }
   if (!output || !Array.isArray(output.candidates) || output.candidates.length > 10 || !Array.isArray(output.frames) || output.frames.length < 1 || output.frames.length > 10) throw fail('Invalid bounded video result.', 400);
   const frames = output.frames.map(f => {
-    if (!/^f\d{1,2}$/.test(f.id) || !Number.isFinite(f.timeSeconds) || f.timeSeconds < 0 || f.timeSeconds > duration || typeof f.jpegBase64 !== 'string' || f.jpegBase64.length > 700000) throw fail('Invalid evidence frame.', 400);
+    if (!f || !/^f(?:0|[1-9]\d?)$/.test(f.id) || Number(f.id.slice(1)) >= requested.length || !Number.isFinite(f.timeSeconds) || f.timeSeconds < 0 || f.timeSeconds > duration || typeof f.jpegBase64 !== 'string' || f.jpegBase64.length > 700000) throw fail('Invalid evidence frame.', 400);
     return { id: f.id, timeSeconds: f.timeSeconds, jpegBase64: f.jpegBase64 };
   });
   const ids = new Set(frames.map(f => f.id));
-  if (ids.size !== frames.length) throw fail('Duplicate evidence frame.', 400);
+  if (ids.size !== frames.length || frames.reduce((sum, f) => sum + f.jpegBase64.length, 0) > 3 * 1024 * 1024) throw fail('Duplicate or oversized evidence frames.', 400);
   const s = output.sampling;
-  if (!s || !Number.isInteger(s.requestedCount) || s.requestedCount < 1 || s.requestedCount > 30 || !Number.isInteger(s.decodedCount) || s.decodedCount < Math.ceil(s.requestedCount / 2) || s.decodedCount > s.requestedCount || !Array.isArray(s.times) || s.times.length !== s.decodedCount || s.times.some(t => !Number.isFinite(t) || t < 0 || t > duration) || new Set(s.times).size !== s.times.length) throw fail('Invalid sampling result.', 400);
+  if (!s || s.requestedCount !== requested.length || !Number.isInteger(s.decodedCount) || s.decodedCount < Math.ceil(s.requestedCount / 2) || s.decodedCount > s.requestedCount || !Array.isArray(s.times) || s.times.length !== s.decodedCount || s.times.some((t, i) => !Number.isFinite(t) || t < 0 || t > duration || (i > 0 && t <= s.times[i - 1]))) throw fail('Invalid sampling result.', 400);
+  // v1 workers did not send the request-index mapping. v2 binds each actual
+  // PTS and evidence ID to its immutable target bucket (small PTS print tolerance).
+  let requestIndices;
+  if (policy.version === 'midpoint-v2') {
+    requestIndices = s.requestIndices;
+    const step = duration / requested.length;
+    if (!Array.isArray(requestIndices) || requestIndices.length !== s.decodedCount || requestIndices.some((index, i) =>
+      !Number.isInteger(index) || index < 0 || index >= requested.length || (i > 0 && index <= requestIndices[i - 1]) ||
+      (requested.length > 1 && (s.times[i] + 0.00002 < requested[index] || (index + 1 < requested.length && s.times[i] >= requested[index] + step + 0.00002))))) throw fail('Invalid sampling timestamps.', 400);
+    if (frames.some(f => { const i = requestIndices.indexOf(Number(f.id.slice(1))); return i < 0 || f.timeSeconds !== s.times[i]; })) throw fail('Evidence does not match decoded sampling.', 400);
+  } else if (frames.some(f => !s.times.includes(f.timeSeconds))) throw fail('Evidence does not match decoded sampling.', 400);
   const candidates = output.candidates.map((c, i) => {
+    if (!c || typeof c.name !== 'string') throw fail('Invalid video suggestion.', 400);
     const name = normalizeTagName(c.name);
-    if (!name || name.length > 80 || !Number.isFinite(c.maxScore) || c.maxScore < -1 || c.maxScore > 1 || !Number.isInteger(c.hitFrameCount) || c.hitFrameCount < 1 || c.hitFrameCount > s.decodedCount || !Array.isArray(c.frameIds) || !c.frameIds.length || c.frameIds.length > 2 || c.frameIds.some(id => !ids.has(id))) throw fail('Invalid video suggestion.', 400);
+    if (!name || name.length > 80 || !Number.isFinite(c.maxScore) || c.maxScore < -1 || c.maxScore > 1 || !Number.isInteger(c.hitFrameCount) || c.hitFrameCount < 1 || c.hitFrameCount > s.decodedCount || !Array.isArray(c.frameIds) || !c.frameIds.length || c.frameIds.length > 2 || new Set(c.frameIds).size !== c.frameIds.length || c.frameIds.length > c.hitFrameCount || c.frameIds.some(id => !ids.has(id))) throw fail('Invalid video suggestion.', 400);
     return { id: 'c' + i, name, facet: String(c.facet || 'content').slice(0, 40), maxScore: c.maxScore,
       hitFrameCount: c.hitFrameCount, sampleCount: s.decodedCount, frameIds: [...new Set(c.frameIds)], decision: 'pending' };
   });
   if (new Set(candidates.map(c => c.name)).size !== candidates.length) throw fail('Duplicate suggestion.', 400);
-  return { candidates, frames, sampling: { requestedCount: s.requestedCount, decodedCount: s.decodedCount, failedCount: s.requestedCount - s.decodedCount, times: s.times },
+  return { candidates, frames, sampling: { requestedCount: s.requestedCount, decodedCount: s.decodedCount, failedCount: s.requestedCount - s.decodedCount, times: s.times, ...(requestIndices ? { requestIndices } : {}) },
     elapsedSeconds: Number.isFinite(output.elapsedSeconds) ? output.elapsedSeconds : null,
     provenance: { model: 'openai/clip-vit-base-patch32', modelRevision: String(output.provenance?.modelRevision || '').slice(0, 120), scoreType: 'cosineSimilarity' } };
 }
@@ -116,15 +133,17 @@ async function complete(assetId, jobId, token, payload) {
         await job.update({ status: retryable ? 'queued' : 'failed', stage: retryable ? 'waiting' : 'failed',
           leaseExpiresAt: null, dispatchedAt: null, finishedAt: retryable ? null : new Date(),
           errorCode: 'VIDEO_PROCESSING_FAILED', errorMessage: 'Video analysis could not finish. You can retry or use manual tags.' }, { transaction });
+        if (require('./assetEditSessions').enabled()) await require('./auditService').createAuditService(db).append({ workspaceId: _asset.workspaceId, asset: _asset, action: 'asset.ai_failed', result: 'failed', initiatorId: job.requestedBy, correlationId: job.id, details: { retryable, applied: false } }, transaction);
         return publicJob(job);
       }
-      const output = validateOutput(payload.output, job.input.media.durationSeconds);
+      const output = validateOutput(payload.output, job.input.media.durationSeconds, job.input.sampling);
       const allowed = new Map(job.input.vocabulary.entries.map(e => [e.name, e.facet]));
       if (output.candidates.some(c => allowed.get(c.name) !== c.facet)) throw fail('Suggestion does not belong to the fixed vocabulary.', 400);
       // Re-encode evidence server-side; no caller-controlled storage paths or MIME types.
       for (const f of output.frames) {
         const image = await sharp(Buffer.from(f.jpegBase64, 'base64'), { limitInputPixels: 1048576 }).resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer({ resolveWithObject: true });
         const key = `video-jobs/${job.id}/${token}/${f.id}.jpg`; written.push(key);
+        await require('./resourceQuota').check(db, storage, bucket, _asset.workspaceId, image.data.length, transaction);
         await storage.putObject(bucket, key, image.data, image.data.length, { 'Content-Type': 'image/jpeg' });
         delete f.jpegBase64; Object.assign(f, { key, mime: 'image/jpeg', width: image.info.width, height: image.info.height });
       }
@@ -132,6 +151,7 @@ async function complete(assetId, jobId, token, payload) {
         promptVersion: job.input.vocabulary.promptVersion, sampling: job.input.sampling, aggregation: job.input.aggregation, thresholdStatus: 'initial-unvalidated' };
       validLease(job, token);
       await job.update({ status: 'succeeded', stage: 'completed', output, leaseExpiresAt: null, finishedAt: new Date(), errorCode: null, errorMessage: null }, { transaction });
+      if (require('./assetEditSessions').enabled()) await require('./auditService').createAuditService(db).append({ workspaceId: _asset.workspaceId, asset: _asset, action: 'asset.ai_suggestions_ready', initiatorId: job.requestedBy, correlationId: job.id, details: { applied: false, candidateCount: output.candidates.length } }, transaction);
       return publicJob(job);
     });
   } catch (error) {
@@ -139,11 +159,13 @@ async function complete(assetId, jobId, token, payload) {
     throw error;
   }
 }
-async function review(assetId, jobId, user, decisions) {
+async function review(assetId, jobId, user, decisions, request) {
   if (!Array.isArray(decisions) || !decisions.length || decisions.length > 10 || decisions.some(d => !d || typeof d !== 'object' || typeof d.candidateId !== 'string') || new Set(decisions.map(d => d.candidateId)).size !== decisions.length) throw fail('Choose 1–10 distinct suggestions.', 400);
   return locked(assetId, jobId, async (asset, job, transaction) => {
     const { canManageAsset, ASSET_WRITE_DENIED } = require('../utils/assetPermissions');
     if (!canManageAsset(user, asset)) throw fail(ASSET_WRITE_DENIED, 403);
+    const edits = require('./assetEditSessions');
+    await edits.guard(asset, request, transaction);
     if (job.status !== 'succeeded') throw fail('Suggestions are not ready for review.');
     const output = structuredClone(job.output);
     for (const d of decisions) {
@@ -171,7 +193,9 @@ async function review(assetId, jobId, user, decisions) {
     await job.update({ output }, { transaction });
     asset.metadata = { ...asset.metadata, ai: { type: 'video', videoTags: [...new Set(output.candidates.filter(c => c.tagId && names.has(c.tagId)).map(c => names.get(c.tagId)))] } };
     await asset.save({ transaction });
-    return { job: publicJob(job), metadata: asset.metadata, tags };
+    // Keep the editing session, so a member can review every suggestion without starting editing again.
+    const edit = await edits.finish(asset, request, transaction, 'asset.ai_reviewed', request?.auditBefore, { keepEditing: true });
+    return { job: publicJob(job), metadata: asset.metadata, tags, ...edit };
   });
 }
 async function cleanup(job) {
@@ -195,7 +219,7 @@ async function recover() {
       let next;
       try {
         next = await locked(job.assetId, job.id, async (_asset, current, transaction) => {
-          if (current.status === 'processing' && (new Date(current.leaseExpiresAt) <= new Date() || Date.now() - new Date(current.startedAt) > 300000)) {
+          if (current.status === 'processing' && (new Date(current.leaseExpiresAt) <= new Date() || Date.now() - new Date(current.startedAt) > TASK_SECONDS * 1000)) {
             await current.update({ status: current.attempt >= 3 ? 'failed' : 'queued', stage: 'waiting', leaseExpiresAt: null,
               dispatchedAt: null, errorCode: 'LEASE_EXPIRED', errorMessage: 'Processing was interrupted. Retry is available.',
               finishedAt: current.attempt >= 3 ? new Date() : null }, { transaction });

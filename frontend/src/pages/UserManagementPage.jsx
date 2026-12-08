@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Building2, Eye, LoaderCircle, RefreshCw, Search, UserCheck, UsersRound, UserX } from 'lucide-react';
+import { AlertTriangle, Building2, Eye, History, LoaderCircle, RefreshCw, Search, UserCheck, UsersRound, UserX } from 'lucide-react';
 import { ACCOUNT_ROLES, accountRoleLabel, workspaceRoleLabel } from '../auth/roles';
+import AccountStatusDialog from '../components/admin/AccountStatusDialog';
 import Dialog from '../components/common/Dialog';
-import useConfirmation from '../hooks/useConfirmation';
 import PageHeader from '../components/common/PageHeader';
 import { useAuth } from '../context/AuthContext';
 import { getApiError } from '../services/api';
@@ -10,19 +10,21 @@ import { userService } from '../services/userService';
 import { formatDate, formatDateTime } from '../utils/formatters';
 
 const roleOptions = [ACCOUNT_ROLES.SYSTEM_ADMINISTRATOR, ACCOUNT_ROLES.USER];
+const emptyDetails = { user: null, loading: false, error: '', history: null, historyError: '' };
 
 export default function UserManagementPage() {
   const { user: currentUser } = useAuth();
   const [state, setState] = useState({ loading: true, users: [], error: '', unavailable: false });
   const [filters, setFilters] = useState({ q: '', status: '', role: '' });
   const [notice, setNotice] = useState('');
-  const [pendingId, setPendingId] = useState(null);
-  const [details, setDetails] = useState({ user: null, loading: false, error: '' });
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [details, setDetails] = useState(emptyDetails);
+  const [ownerless, setOwnerless] = useState({ workspaces: [], error: '' });
 
-  const { confirm, confirmation } = useConfirmation();
   const listSequence = useRef(0);
   const detailsSequence = useRef(0);
-  const closeDetails = () => { detailsSequence.current++; setDetails({ user: null, loading: false, error: '' }); };
+  const ownerlessSequence = useRef(0);
+  const closeDetails = () => { detailsSequence.current++; setDetails(emptyDetails); };
 
   const load = useCallback(async (activeFilters = {}) => {
     const request = ++listSequence.current;
@@ -38,7 +40,18 @@ export default function UserManagementPage() {
     }
   }, []);
 
-  useEffect(() => { const lists = listSequence; const detailRequests = detailsSequence; load(); return () => { lists.current++; detailRequests.current++; }; }, [load]);
+  // Workspaces where no Owner can sign in. Recomputed by the server on every request, so it is reloaded after each status change.
+  const loadOwnerless = useCallback(async () => {
+    const request = ++ownerlessSequence.current;
+    try {
+      const workspaces = await userService.workspacesWithoutActiveOwner();
+      if (request === ownerlessSequence.current) setOwnerless({ workspaces: Array.isArray(workspaces) ? workspaces : [], error: '' });
+    } catch (error) {
+      if (request === ownerlessSequence.current) setOwnerless({ workspaces: [], error: getApiError(error, 'Workspaces without an active Owner could not be checked.') });
+    }
+  }, []);
+
+  useEffect(() => { const lists = listSequence; const detailRequests = detailsSequence; const ownerChecks = ownerlessSequence; load(); loadOwnerless(); return () => { lists.current++; detailRequests.current++; ownerChecks.current++; }; }, [load, loadOwnerless]);
 
   const search = (event) => {
     event.preventDefault();
@@ -48,26 +61,39 @@ export default function UserManagementPage() {
 
   const openDetails = async (user) => {
     const request = ++detailsSequence.current;
-    setDetails({ user: null, loading: true, error: '' });
+    setDetails({ ...emptyDetails, loading: true });
+    const [account, history] = await Promise.allSettled([userService.get(user.id), userService.history(user.id)]);
+    if (request !== detailsSequence.current) return;
+    if (account.status === 'rejected') {
+      setDetails({ ...emptyDetails, error: getApiError(account.reason, 'User details could not be loaded.') });
+      return;
+    }
+    setDetails({
+      user: account.value, loading: false, error: '',
+      history: history.status === 'fulfilled' && Array.isArray(history.value) ? history.value : null,
+      historyError: history.status === 'rejected' ? getApiError(history.reason, 'Account history could not be loaded.') : ''
+    });
+  };
+
+  const reloadHistory = async (userId) => {
+    const request = detailsSequence.current;
     try {
-      const result = await userService.get(user.id);
-      if (request === detailsSequence.current) setDetails({ user: result, loading: false, error: '' });
+      const history = await userService.history(userId);
+      if (request === detailsSequence.current) setDetails(current => current.user?.id === userId ? { ...current, history: Array.isArray(history) ? history : [], historyError: '' } : current);
     } catch (error) {
-      if (request === detailsSequence.current) setDetails({ user: null, loading: false, error: getApiError(error, 'User details could not be loaded.') });
+      if (request === detailsSequence.current) setDetails(current => current.user?.id === userId ? { ...current, historyError: getApiError(error, 'Account history could not be loaded.') } : current);
     }
   };
 
-  const setAccountStatus = user => {
-    const nextStatus = user.isActive === false ? 'active' : 'inactive';
-    return confirm({ title: nextStatus === 'inactive' ? 'Deactivate account?' : 'Activate account?', details: `${user.username} · ${user.email}`, description: nextStatus === 'inactive' ? 'This account’s active sessions will be blocked. Its records will be preserved.' : 'This account will be able to sign in and use its assigned access again.', confirmLabel: nextStatus === 'inactive' ? 'Deactivate account' : 'Activate account', danger: nextStatus === 'inactive', onConfirm: async () => {
-      setPendingId(user.id); setNotice('');
-      try {
-        const { user: updated } = await userService.setStatus(user.id, nextStatus);
-        setState(current => ({ ...current, users: current.users.map(item => item.id === updated.id ? { ...item, ...updated } : item) }));
-        setDetails(current => current.user?.id === updated.id ? { ...current, user: { ...current.user, ...updated } } : current);
-        setNotice(`${updated.username}'s account is now ${updated.isActive === false ? 'Inactive' : 'Active'}.`);
-      } finally { setPendingId(null); }
-    } });
+  const setAccountStatus = user => { setNotice(''); setStatusTarget(user); };
+
+  const statusChanged = updated => {
+    setStatusTarget(null);
+    setState(current => ({ ...current, users: current.users.map(item => item.id === updated.id ? { ...item, ...updated } : item) }));
+    setDetails(current => current.user?.id === updated.id ? { ...current, user: { ...current.user, ...updated } } : current);
+    setNotice(`${updated.username}'s account is now ${updated.isActive === false ? 'Inactive' : 'Active'}.`);
+    if (details.user?.id === updated.id) reloadHistory(updated.id);
+    loadOwnerless();
   };
 
   if (state.loading && !state.users.length) {
@@ -80,6 +106,7 @@ export default function UserManagementPage() {
       {state.unavailable ? <ServiceUnavailable onRetry={() => load(filters)} /> : <>
         {state.error && <div className="mb-5 flex items-center justify-between rounded border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-200" role="alert"><span>{state.error}</span><button onClick={() => load(filters)} className="flex items-center gap-2"><RefreshCw size={14} /> Retry</button></div>}
         {notice && <div className="mb-5 rounded border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-200" role="status">{notice}</div>}
+        <OwnerlessWorkspaces state={ownerless} onOpenAccount={openDetails} onRetry={loadOwnerless} />
         <section className="panel overflow-hidden">
           <form className="grid gap-3 border-b border-white/[0.08] p-4 sm:grid-cols-2 2xl:grid-cols-[minmax(220px,1fr)_160px_200px_auto]" onSubmit={search}>
             <label className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" /><input className="input h-10 w-full pl-9" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} placeholder="Search by name or email" aria-label="Search users" /></label>
@@ -100,7 +127,7 @@ export default function UserManagementPage() {
                     <td className="px-5 py-4"><RoleBadge role={user.role} /></td>
                     <td className="px-5 py-4"><StatusBadge active={active} /></td>
                     <td className="px-5 py-4 font-mono text-xs uppercase text-zinc-400">{formatDate(user.createdAt)}</td>
-                    <td className="px-5 py-4"><div className="flex justify-end gap-2"><button className="secondary-button h-9 px-3 text-xs" onClick={() => openDetails(user)}><Eye size={14} /> Details</button><button className={active ? 'danger-button h-9 px-3 text-xs' : 'success-button h-9 px-3 text-xs'} disabled={pendingId === user.id || (active && isCurrent)} onClick={() => setAccountStatus(user)} title={active && isCurrent ? 'You cannot deactivate your own account' : undefined}>{pendingId === user.id ? <LoaderCircle size={14} className="animate-spin" /> : active ? <UserX size={14} /> : <UserCheck size={14} />}{active ? 'Deactivate' : 'Activate'}</button></div></td>
+                    <td className="px-5 py-4"><div className="flex justify-end gap-2"><button className="secondary-button h-9 px-3 text-xs" onClick={() => openDetails(user)}><Eye size={14} /> Details</button><button className={active ? 'danger-button h-9 px-3 text-xs' : 'success-button h-9 px-3 text-xs'} disabled={active && isCurrent} onClick={() => setAccountStatus(user)} title={active && isCurrent ? 'You cannot deactivate your own account' : undefined}>{active ? <UserX size={14} /> : <UserCheck size={14} />}{active ? 'Deactivate' : 'Activate'}</button></div></td>
                   </tr>;
                 })}
               </tbody>
@@ -110,23 +137,61 @@ export default function UserManagementPage() {
           <div className="border-t border-white/[0.08] px-5 py-3 font-mono text-xs uppercase tracking-wide text-zinc-400">{state.users.length} matching users</div>
         </section>
       </>}
-      {(details.loading || details.user || details.error) && <UserDetailsModal state={details} pending={pendingId === details.user?.id} currentUserId={currentUser?.id} onClose={closeDetails} onStatusChange={setAccountStatus} />}
-      {confirmation}
+      {(details.loading || details.user || details.error) && <UserDetailsModal state={details} currentUserId={currentUser?.id} onClose={closeDetails} onStatusChange={setAccountStatus} />}
+      {statusTarget && <AccountStatusDialog user={statusTarget} onClose={() => setStatusTarget(null)} onDone={statusChanged} />}
     </>
   );
 }
 
-function UserDetailsModal({ state, pending, currentUserId, onClose, onStatusChange }) {
+function UserDetailsModal({ state, currentUserId, onClose, onStatusChange }) {
 
   const user = state.user;
   const active = user?.isActive !== false;
   const memberships = user?.teamMemberships || [];
-  return <Dialog open title={user?.username || 'Loading account…'} onClose={onClose} busy={pending} wide>
+  return <Dialog open title={user?.username || 'Loading account…'} onClose={onClose} wide>
     {state.loading ? <div className="grid min-h-56 place-items-center"><LoaderCircle className="animate-spin text-aether-primary" /></div> : state.error ? <div className="mt-6 rounded border border-red-400/20 bg-red-400/10 p-4 text-sm text-red-200" role="alert">{state.error}</div> : <>
       <dl className="mt-6 grid gap-3 sm:grid-cols-2"><Detail label="Email address" value={user.email} /><Detail label="Account role" value={accountRoleLabel(user.role)} /><Detail label="Account status" value={active ? 'Active' : 'Inactive'} /><Detail label="Registered" value={formatDateTime(user.createdAt)} /><Detail label="Last account update" value={formatDateTime(user.updatedAt)} /><Detail label="System user ID" value={`USR-${String(user.id).padStart(4, '0')}`} mono /></dl>
       <section className="mt-6 border-t border-white/[0.08] pt-5"><h3 className="flex items-center gap-2 font-display text-sm font-semibold text-zinc-100"><Building2 size={15} className="text-aether-secondary" /> Workspace role assignments</h3><p className="mt-1 text-xs text-zinc-400">Read-only. Workspace Owners control these assignments.</p>{memberships.length ? <div className="mt-4 space-y-2">{memberships.map((membership) => <div key={membership.id} className="flex items-center justify-between gap-4 rounded border border-white/[0.07] bg-black/20 px-4 py-3"><div><p className="text-sm text-zinc-300">{membership.team?.name || 'Unknown workspace'}</p><p className="mt-1 font-mono text-xs uppercase text-zinc-400">Joined {formatDate(membership.createdAt)}</p></div><span className="tag-chip">{workspaceRoleLabel(membership.role)}</span></div>)}</div> : <p className="mt-4 rounded border border-white/[0.06] bg-black/20 px-4 py-4 text-sm text-zinc-400">No workspace role assignments.</p>}</section>
-      <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/[0.08] pt-5"><StatusBadge active={active} /><button className={active ? 'danger-button' : 'success-button'} disabled={pending || (active && Number(user.id) === Number(currentUserId))} onClick={() => onStatusChange(user)}>{pending ? <LoaderCircle size={15} className="animate-spin" /> : active ? <UserX size={15} /> : <UserCheck size={15} />}{active ? 'Deactivate account' : 'Activate account'}</button></div>
+      <AccountHistory events={state.history} error={state.historyError} />
+      <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/[0.08] pt-5"><StatusBadge active={active} /><button className={active ? 'danger-button' : 'success-button'} disabled={active && Number(user.id) === Number(currentUserId)} onClick={() => onStatusChange(user)}>{active ? <UserX size={15} /> : <UserCheck size={15} />}{active ? 'Deactivate account' : 'Activate account'}</button></div>
     </>}</Dialog>;
+}
+
+function AccountHistory({ events, error }) {
+  return <section className="mt-6 border-t border-white/[0.08] pt-5">
+    <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-zinc-100"><History size={15} className="text-aether-secondary" aria-hidden="true" /> Account history</h3>
+    <p className="mt-1 text-xs text-zinc-400">Activations and deactivations by System Administrators, newest first. Changes made before this history was added are not listed.</p>
+    {error ? <p className="mt-4 text-sm text-red-200" role="alert">{error}</p>
+      : !events ? <div className="mt-4 flex justify-center"><LoaderCircle size={16} className="animate-spin text-aether-primary" aria-label="Loading account history" /></div>
+        : events.length ? <ol className="mt-4 space-y-2">{events.map(event => <HistoryEntry key={event.id} event={event} />)}</ol>
+          : <p className="mt-4 rounded border border-white/[0.06] bg-black/20 px-4 py-4 text-sm text-zinc-400">No status changes recorded.</p>}
+  </section>;
+}
+
+function HistoryEntry({ event }) {
+  const deactivated = event.action === 'account.deactivated';
+  const workspaces = event.details?.workspacesWithoutActiveOwner || [];
+  return <li className="rounded border border-white/[0.07] bg-black/20 px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-zinc-200"><span className={deactivated ? 'font-medium text-red-300' : 'font-medium text-emerald-300'}>{deactivated ? 'Deactivated' : 'Activated'}</span> by {event.actorName || 'a System Administrator'}</p>
+      <time className="font-mono text-xs text-zinc-400" dateTime={event.occurredAt}>{formatDateTime(event.occurredAt)}</time>
+    </div>
+    {event.reason && <p className="mt-2 text-sm text-zinc-300 [overflow-wrap:anywhere]">Reason: {event.reason}</p>}
+    {workspaces.length > 0 && <p className="mt-1 text-xs text-amber-200/80 [overflow-wrap:anywhere]">Left without an active Owner: {workspaces.map(workspace => workspace.name).join(', ')}</p>}
+  </li>;
+}
+
+function OwnerlessWorkspaces({ state, onOpenAccount, onRetry }) {
+  if (state.error) return <div className="mb-5 flex items-center justify-between gap-3 rounded border border-amber-400/20 bg-amber-400/[0.07] px-4 py-3 text-sm text-amber-200" role="status"><span>{state.error}</span><button type="button" onClick={onRetry} className="flex shrink-0 items-center gap-2"><RefreshCw size={14} /> Retry</button></div>;
+  if (!state.workspaces.length) return null;
+  return <section className="mb-5 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-5" aria-labelledby="ownerless-heading">
+    <h2 id="ownerless-heading" className="flex items-center gap-2 font-display text-sm font-semibold text-amber-200"><AlertTriangle size={15} aria-hidden="true" /> Workspaces without an active Owner ({state.workspaces.length})</h2>
+    <p className="mt-1 text-xs leading-5 text-zinc-400">Members keep their access, but nobody can change roles, invite codes or the workspace name. Reactivating an Owner lets them promote a successor on the Team page.</p>
+    <ul className="mt-4 divide-y divide-white/[0.06]">{state.workspaces.map(workspace => <li key={workspace.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+      <div className="min-w-0"><p className="text-sm text-zinc-200 [overflow-wrap:anywhere]">{workspace.name}</p><p className="mt-1 font-mono text-xs uppercase text-zinc-400">{workspace.memberCount} {workspace.memberCount === 1 ? 'member' : 'members'}</p></div>
+      <div className="flex flex-wrap gap-2">{(workspace.owners || []).map(owner => <button key={owner.id} type="button" className="secondary-button h-8 px-3 text-xs" aria-label={`View inactive Owner ${owner.username || owner.id}`} onClick={() => onOpenAccount(owner)}><Eye size={13} aria-hidden="true" /> {owner.username || `USR-${String(owner.id).padStart(4, '0')}`} · Inactive Owner</button>)}</div>
+    </li>)}</ul>
+  </section>;
 }
 
 function Detail({ label, value, mono = false }) {

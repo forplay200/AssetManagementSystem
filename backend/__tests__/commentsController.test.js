@@ -69,7 +69,8 @@ test.beforeEach(() => {
   currentComment = makeComment();
 });
 
-test('Owner can edit any comment without changing createdAt', async () => {
+test('Owner can edit their own comment without changing createdAt', async () => {
+  currentComment = makeComment({ userId: 77 });
   const originalCreatedAt = currentComment.createdAt;
   const res = response();
   await controller.updateComment(request('workspaceOwner', 77, { content: '  Owner correction  ' }), res);
@@ -121,12 +122,16 @@ test('Manager and Collaborator cannot change another user comment', async () => 
   assert.equal(saveCount, 0);
 });
 
-test('Owner can soft-delete another user comment', async () => {
-  const res = response();
-  await controller.deleteComment(request('workspaceOwner', 99), res);
-  assert.equal(res.statusCode, 200);
-  assert.equal(currentComment.isDeleted, true);
-  assert.equal(saveCount, 1);
+test('Owner cannot edit or soft-delete another user comment', async () => {
+  const editRes = response();
+  await controller.updateComment(request('workspaceOwner', 99, { content: 'Not allowed' }), editRes);
+  assert.equal(editRes.statusCode, 403);
+
+  const deleteRes = response();
+  await controller.deleteComment(request('workspaceOwner', 99), deleteRes);
+  assert.equal(deleteRes.statusCode, 403);
+  assert.equal(currentComment.isDeleted, false);
+  assert.equal(saveCount, 0);
   assert.equal(destroyCount, 0);
 });
 

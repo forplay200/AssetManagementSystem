@@ -2,7 +2,14 @@ FROM node:24.22.1-alpine
 
 WORKDIR /app
 
-RUN apk add --no-cache ffmpeg util-linux-misc
+RUN apk add --no-cache ffmpeg util-linux-misc python3 py3-pip py3-pillow py3-numpy
+# Fonts for the account name drawn on protected image previews (Latin, plus CJK for non-Latin account names).
+RUN apk add --no-cache fontconfig font-dejavu font-wqy-zenhei
+
+# PDF validation and first-page thumbnails run pypdfium2 (PDFium) in a limited child process.
+RUN pip install --no-cache-dir --break-system-packages pypdfium2==5.15.2
+RUN pip install --no-cache-dir --break-system-packages openpyxl==3.1.5 defusedxml==0.7.1
+RUN pip install --no-cache-dir --break-system-packages --only-binary=:all: psd-tools==1.26.1
 
 COPY package*.json ./
 

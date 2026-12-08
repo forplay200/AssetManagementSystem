@@ -25,6 +25,7 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: false
     },
 
+    tokenVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     resetToken: DataTypes.STRING,
 
     resetTokenExpiry: DataTypes.DATE,

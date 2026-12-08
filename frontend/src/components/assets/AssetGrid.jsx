@@ -1,9 +1,11 @@
 import AssetCard from './AssetCard';
 
-export default function AssetGrid({ assets }) {
+// drag (optional): { canDrag(asset), onDragStart(event, asset), onDragEnd } lets assets be dragged onto library folders.
+export default function AssetGrid({ assets, showMatches, selection, drag }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-      {assets.map((asset) => <AssetCard key={asset.id} asset={asset} />)}
+      {assets.map((asset) => <AssetCard key={asset.id} asset={asset} showMatches={showMatches} drag={drag}
+        selection={selection?.active ? { active: true, selected: selection.isSelected(asset.id), onToggle: event => selection.toggle(asset, event, assets) } : undefined} />)}
     </div>
   );
 }

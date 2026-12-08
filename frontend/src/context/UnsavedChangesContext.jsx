@@ -12,13 +12,20 @@ export function UnsavedChangesProvider({ children }) {
   const register = useCallback((id, value) => { entries.current.set(id, value); setRevision(n => n + 1); }, []);
   const unregister = useCallback(id => { if (entries.current.delete(id)) setRevision(n => n + 1); }, []);
   const hasChanges = useCallback(() => entries.current.size > 0, []);
-  const requestLeave = useCallback(async (action, { discard = false } = {}) => {
+  const requestLeave = useCallback(async (action, { discard = false, confirmAction } = {}) => {
     const current = discard ? [] : Array.from(entries.current.values());
     if (current.some(entry => entry.pending)) {
       await confirm({ title: 'An action is still in progress', description: 'Wait for it to finish before leaving. Closing this page does not cancel a file that is already being saved.', confirmLabel: 'Keep waiting', cancelLabel: 'Stay here', danger: false });
       return false;
     }
-    if (current.length && !await confirm({ title: 'Discard unsaved changes?', description: 'Your unsaved edits and selected files will be lost.', details: [...new Set(current.map(entry => entry.label))].join(' · '), confirmLabel: 'Discard and leave', cancelLabel: 'Keep editing' })) return false;
+    if (current.length || confirmAction) {
+      const options = confirmAction || { title: 'Discard unsaved changes?', confirmLabel: 'Discard and leave', cancelLabel: 'Keep editing' };
+      const unsaved = current.length ? {
+        description: [options.description, 'Your unsaved edits and selected files will be lost.'].filter(Boolean).join(' '),
+        details: [...new Set(current.map(entry => entry.label))].join(' · ')
+      } : {};
+      if (!await confirm({ ...options, ...unsaved })) return false;
+    }
     entries.current.clear(); setRevision(n => n + 1);
     action(); return true;
   }, [confirm]);
@@ -48,6 +55,7 @@ export function NavigationGuard() {
 
 export const useLeaveGuard = () => useContext(Context).requestLeave;
 export const usePendingChanges = () => useContext(Context).pending;
+export const useHasUnsavedChanges = () => useContext(Context).hasChanges;
 
 export function useUnsavedChanges(dirty, label, pending = false) {
   const id = useId();

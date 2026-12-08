@@ -49,9 +49,10 @@ class JobAuthorizationTests(unittest.TestCase):
         self.queue.lpush.assert_not_called()
 
     def test_video_cannot_bypass_durable_backend_job_creation(self):
-        self.info.return_value.json.return_value = {"mimetype": "video/mp4"}
-        result = self.client.post('/jobs', json=self.payload, headers={"X-AI-Service-Token": "worker-test-secret"})
-        self.assertEqual(result.status_code, 409)
+        for mime in ('video/mp4', 'video/webm'):
+            self.info.return_value.json.return_value = {"mimetype": mime}
+            result = self.client.post('/jobs', json=self.payload, headers={"X-AI-Service-Token": "worker-test-secret"})
+            self.assertEqual(result.status_code, 409)
         self.queue.lpush.assert_not_called()
 
     def test_health_remains_available_without_service_credentials(self):

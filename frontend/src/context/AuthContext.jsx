@@ -85,9 +85,13 @@ export function AuthProvider({ children }) {
       if (!current) return current;
       if (expectedSession && (current.token !== expectedSession.token
           || current.user.team?.id !== expectedSession.workspaceId)) return current;
+      const previousTeam = current.user.team;
+      const sameWorkspace = team && previousTeam && String(team.id) === String(previousTeam.id);
+      const governanceEnabled = team?.governanceEnabled ?? (sameWorkspace ? previousTeam.governanceEnabled : undefined);
+      const nextTeam = governanceEnabled === undefined ? team : { ...team, governanceEnabled };
       const nextSession = {
         ...current,
-        user: { ...current.user, team: expectedSession ? applyWorkspaceName(team, expectedSession.nameRevision) : team, teamRole, role: teamRole },
+        user: { ...current.user, team: expectedSession ? applyWorkspaceName(nextTeam, expectedSession.nameRevision) : nextTeam, teamRole, role: teamRole },
       };
       writeStoredSession(nextSession);
       return nextSession;
@@ -99,7 +103,7 @@ export function AuthProvider({ children }) {
     const expectedSession = { token: session.token, workspaceId: session.user.team.id, nameRevision: getNameRevision() };
     try {
       const result = await teamService.current();
-      activateTeam({ id: result.team.id, name: result.team.name }, result.role, expectedSession);
+      activateTeam({ id: result.team.id, name: result.team.name, governanceEnabled: result.team.governanceEnabled }, result.role, expectedSession);
       return result;
     } catch (error) {
       if ([403, 404].includes(error.response?.status)) {

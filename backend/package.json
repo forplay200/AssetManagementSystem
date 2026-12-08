@@ -11,6 +11,8 @@
         "dotenv": "^17.4.2",
         "express": "^5.2.1",
         "express-rate-limit": "^8.5.2",
+        "fontkit": "^3.0.0",
+        "gltf-validator": "2.0.0-dev.3.10",
         "helmet": "^8.2.0",
         "jsonwebtoken": "^9.0.3",
         "minio": "^8.0.7",
@@ -26,6 +28,6 @@
     },
     "scripts": {
         "start": "node src/index.js",
-        "test": "node --test __tests__/validate.test.js __tests__/rbac.test.js __tests__/routes.test.js __tests__/resetToken.test.js __tests__/assetsController.test.js __tests__/searchQuery.test.js __tests__/workspaceIsolation.test.js __tests__/commentsController.test.js __tests__/userController.test.js __tests__/accountStatusAuth.test.js __tests__/canonicalRolesMigration.test.js __tests__/assetPermissions.test.js __tests__/assetOwnershipRoutes.test.js __tests__/assetNameMigration.test.js __tests__/videoMetadata.test.js __tests__/videoMigration.test.js"
+        "test": "node --test __tests__/validate.test.js __tests__/rbac.test.js __tests__/routes.test.js __tests__/resetToken.test.js __tests__/publicTrial.test.js __tests__/assetsController.test.js __tests__/searchQuery.test.js __tests__/mediaFormats.test.js __tests__/pdfAssets.test.js __tests__/workspaceIsolation.test.js __tests__/commentsController.test.js __tests__/userController.test.js __tests__/accountStatusAuth.test.js __tests__/canonicalRolesMigration.test.js __tests__/assetPermissions.test.js __tests__/assetOwnershipRoutes.test.js __tests__/assetNameMigration.test.js __tests__/videoMetadata.test.js __tests__/videoUpload.test.js __tests__/videoMigration.test.js __tests__/assetGovernance.test.js __tests__/assetEditSessions.integration.test.js __tests__/pdfAssets.integration.test.js __tests__/trialUploadLimit.test.js __tests__/blendAsset.test.js __tests__/folders.test.js __tests__/namingSuggestion.test.js __tests__/modelUpload.test.js __tests__/assetFileName.test.js __tests__/protectedPreview.test.js __tests__/adminGovernance.test.js __tests__/teamOwners.test.js __tests__/systemHealth.test.js __tests__/healthController.test.js"
     }
 }

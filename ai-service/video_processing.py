@@ -15,31 +15,40 @@ import time
 
 from PIL import Image
 import requests
+from video_policy import (MAX_BYTES, MAX_SAMPLE_BYTES, TASK_SECONDS, LEGACY_SAMPLING,
+                          sample_times, input_options, detect_container, validate_source)
 
-MAX_BYTES = 50 * 1024 * 1024
 ROOT = Path(tempfile.gettempdir()) / "aether-video-jobs"
 
 
-def sample_times(duration):
-    if not math.isfinite(duration) or not 0 < duration <= 60:
-        raise ValueError("Unsupported duration")
-    count = min(30, max(1, math.ceil(duration / 2)))
-    return [(i + 0.5) * duration / count for i in range(count)]
-
-
-def run_media(binary, args, directory, timeout):
+def run_media(binary, args, directory, timeout, max_samples=None, allow_partial=False):
     command = [binary, *args]
     if sys.platform == "linux":
         command = [sys.executable, str(Path(__file__).with_name("video_decoder.py")), *command]
     with tempfile.TemporaryFile(dir=directory) as out, tempfile.TemporaryFile(dir=directory) as err:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                timeout=timeout, check=False)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        try:
+            deadline = time.monotonic() + timeout
+            while process.poll() is None:
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                if os.fstat(out.fileno()).st_size > 4 * 1024**2 or os.fstat(err.fileno()).st_size > 4 * 1024**2:
+                    raise ValueError("Media output exceeded its limit")
+                if max_samples is not None:
+                    sizes = [p.stat().st_size for p in directory.glob("sample-*.jpg")]
+                    if len(sizes) > max_samples or any(s > MAX_SAMPLE_BYTES for s in sizes) or sum(sizes) > max_samples * MAX_SAMPLE_BYTES:
+                        raise ValueError("Sample images exceeded their disk budget")
+                time.sleep(0.05)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
         if out.tell() > 4 * 1024**2 or err.tell() > 4 * 1024**2:
             raise ValueError("Media output exceeded its limit")
         out.seek(0)
         err.seek(0)
         stdout, stderr = out.read().decode("utf-8", "replace"), err.read().decode("utf-8", "replace")
-        if result.returncode:
+        if process.returncode and not (allow_partial and re.search(r'\bn:\s*\d+\s+pts:', stderr)):
             raise ValueError("Video could not be decoded")
         return stdout, stderr
 
@@ -91,40 +100,61 @@ def aggregate(samples, parameters):
 
 
 def analyse(local_file, directory, job, tagger, check_deadline, progress):
-    raw, _ = run_media("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-enable_drefs", "0", "-use_absolute_path", "0", "-max_alloc", "67108864", "-show_streams", "-show_format", "-of", "json", str(local_file)], directory, 15)
+    with local_file.open('rb') as source:
+        container = detect_container(source.read(4096))
+    raw, _ = run_media("ffprobe", ["-v", "error", *input_options(container), "-show_streams", "-show_format", "-of", "json", str(local_file)], directory, min(15, check_deadline()))
     probe = json.loads(raw)
-    videos = [s for s in probe.get("streams", []) if s.get("codec_type") == "video"]
-    duration = float(probe["format"]["duration"])
     media = job["input"]["media"]
-    if len(videos) != 1 or videos[0].get("codec_name") != "h264" or videos[0].get("width") != media["encodedWidth"] or videos[0].get("height") != media["encodedHeight"] or abs(duration - media["durationSeconds"]) > 0.05:
-        raise ValueError("Video source metadata changed")
-    requested = sample_times(duration)
+    duration = validate_source(probe, media, container)
+    policy = job['input'].get('sampling', LEGACY_SAMPLING)
+    requested = sample_times(duration, policy)
     progress("extracting")
-    samples, frames, actual_times, provenance = [], [], [], {}
-    for i, target in enumerate(requested):
+    samples, frames, actual_times, request_indices, provenance = [], [], [], [], {}
+    origin = float(probe["format"].get("start_time", 0))
+    if not math.isfinite(origin):
+        raise ValueError("Invalid media start time")
+    step = duration / len(requested)
+
+    def extract(first_frame=False):
+        # Select the first decoded frame in each midpoint bucket in one pass.
+        # Sparse/VFR gaps leave missing buckets instead of duplicating a frame.
+        first = requested[0]
+        expr = f"gte(t,{first:.12f})*if(isnan(prev_selected_t),1,gt(floor((t-{first:.12f})/{step:.12f}),floor((prev_selected_t-{first:.12f})/{step:.12f})))"
+        selection = "eq(n,0)" if first_frame else expr
+        selection = selection.replace(',', r'\,')
+        filters = f"setpts=PTS-({origin})/TB,select={selection},scale=640:640:force_original_aspect_ratio=decrease,setsar=1,showinfo"
+        _, log = run_media("ffmpeg", ["-hide_banner", "-loglevel", "info", "-xerror", "-nostdin", "-copyts", *input_options(container), "-threads", "1", "-i", str(local_file), "-map", "0:v:0", "-vf", filters,
+            "-frames:v", str(len(requested)), "-fps_mode", "passthrough", "-threads", "1", "-q:v", "3", "-start_number", "0", "-y", str(directory / 'sample-%02d.jpg')],
+            directory, min(120, check_deadline()), max_samples=len(requested), allow_partial=True)
+        # pts_time is printed at limited precision. Integer PTS + filter time base
+        # preserves exact bucket alignment for long/VFR clips.
+        base = re.search(r'config in time_base:\s*(\d+)/(\d+)', log)
+        points = re.findall(r'\bn:\s*\d+\s+pts:\s*(-?\d+)\s+pts_time:', log)
+        if points and (not base or int(base.group(2)) == 0):
+            raise ValueError('Missing decoded time base')
+        return [int(value) * int(base.group(1)) / int(base.group(2)) for value in points]
+
+    try:
+        decoded_times = extract()
+    except ValueError:
+        if len(requested) != 1:
+            raise
+        decoded_times = []
+    if not decoded_times and len(requested) == 1:
+        decoded_times = extract(first_frame=True)
+    sizes = [p.stat().st_size for p in directory.glob('sample-*.jpg')]
+    if len(sizes) > len(requested) or any(s > MAX_SAMPLE_BYTES for s in sizes) or sum(sizes) > len(requested) * MAX_SAMPLE_BYTES:
+        raise ValueError('Sample images exceeded their disk budget')
+    for output_index, actual in enumerate(decoded_times):
         check_deadline()
-        image_path = directory / f"sample-{i}.jpg"
-        # Preserve input PTS, then normalize against the media start. showinfo records
-        # decoded timing, not the requested seek time; FFmpeg autorotates before filters.
-        origin = float(probe["format"].get("start_time", 0))
-        def extract(at):
-            filters = f"setpts=PTS-({origin})/TB,select=gte(t\\,{at:.9f}),scale=640:640:force_original_aspect_ratio=decrease,setsar=1,showinfo"
-            _, log = run_media("ffmpeg", ["-hide_banner", "-loglevel", "info", "-xerror", "-nostdin", "-copyts", "-protocol_whitelist", "file", "-enable_drefs", "0", "-use_absolute_path", "0", "-max_alloc", "67108864", "-threads", "1", "-i", str(local_file), "-map", "0:v:0", "-vf", filters, "-frames:v", "1", "-threads", "1", "-q:v", "3", "-y", str(image_path)], directory, min(45, check_deadline()))
-            return re.search(r"n:\s*0\s+pts:.*?pts_time:([-+\d.eE]+)", log)
+        image_path = directory / f"sample-{output_index:02d}.jpg"
         try:
-            try:
-                match = extract(target)
-            except ValueError:
-                if len(requested) != 1:
-                    raise
-                match = None
-            if not match and len(requested) == 1:
-                # A single-frame clip has no PTS at its midpoint. Keep actual PTS 0.
-                match = extract(0)
-            if not match or not image_path.is_file() or image_path.stat().st_size > 500000:
+            if not image_path.is_file() or image_path.stat().st_size > MAX_SAMPLE_BYTES:
                 continue
-            actual = float(match.group(1))
             if not math.isfinite(actual) or actual < 0 or actual > duration or actual in actual_times:
+                continue
+            i = min(len(requested) - 1, max(0, math.floor((actual - requested[0]) / step + 0.00002 / step)))
+            if i in request_indices:
                 continue
             check_deadline()
             progress("tagging")
@@ -133,6 +163,7 @@ def analyse(local_file, directory, job, tagger, check_deadline, progress):
             frame = {"id": f"f{i}", "timeSeconds": actual, "path": image_path}
             frames.append(frame)
             actual_times.append(actual)
+            request_indices.append(i)
             samples.append((frame, results))
         except (ValueError, subprocess.TimeoutExpired, OSError):
             continue
@@ -156,7 +187,7 @@ def analyse(local_file, directory, job, tagger, check_deadline, progress):
             raise ValueError('Evidence payload exceeded its budget')
         output_frames.append({"id": f["id"], "timeSeconds": f["timeSeconds"], "jpegBase64": encoded})
     return {"candidates": candidates, "frames": output_frames,
-            "sampling": {"requestedCount": len(requested), "decodedCount": len(samples), "times": actual_times},
+            "sampling": {"requestedCount": len(requested), "decodedCount": len(samples), "times": actual_times, "requestIndices": request_indices},
             "provenance": {"modelRevision": provenance.get("modelRevision")}}
 
 
@@ -175,7 +206,7 @@ def process_video(payload, tagger, storage, backend_url, headers):
     stage = ["downloading"]
 
     def check_deadline():
-        remaining = 300 - (time.monotonic() - started)
+        remaining = TASK_SECONDS - (time.monotonic() - started)
         if remaining <= 0 or lost.is_set():
             raise TimeoutError("Video deadline or lease expired")
         return remaining
@@ -193,7 +224,7 @@ def process_video(payload, tagger, storage, backend_url, headers):
     thread = threading.Thread(target=beat, daemon=True)
     # A stalled native model call cannot retain the serial worker indefinitely.
     # A process restart is safe because durable leases recover interrupted work.
-    watchdog = threading.Timer(315, lambda: os._exit(70))
+    watchdog = threading.Timer(TASK_SECONDS + 15, lambda: os._exit(70))
     watchdog.daemon = True
     watchdog.start()
     thread.start()
@@ -201,7 +232,12 @@ def process_video(payload, tagger, storage, backend_url, headers):
         cleanup_stale()
         with tempfile.TemporaryDirectory(prefix="job-", dir=ROOT) as temp:
             directory = Path(temp)
-            local = directory / "source.mp4"
+            if job['input'].get('processing', {}).get('deadlineSeconds', TASK_SECONDS) != TASK_SECONDS:
+                raise ValueError('Unsupported task deadline policy')
+            container = job['input']['media'].get('container', 'mp4')
+            if container not in ('mp4', 'webm'):
+                raise ValueError('Unsupported source container')
+            local = directory / f"source.{container}"
             stream = storage.get_object("assets", job["sourceFilename"])
             size = 0
             try:

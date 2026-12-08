@@ -2,7 +2,7 @@
 
 // Pure JavaScript; mirrored in frontend/src/utils/modelReferences.js so upload
 // diagnostics and server validation use the same reference rules.
-const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg'];
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'tga'];
 const MAP_COMMANDS = /^(map_\w+|bump|norm|disp|decal)$/i;
 const decoder = new TextDecoder();
 
@@ -177,7 +177,7 @@ function inspectPackage(resources, bindings = {}) {
     const status = !supported ? 'unsupported' : embedded ? 'embedded' : found ? 'linked' : matches.length > 1 ? 'conflict' : 'missing';
     const entry = { id, sourceId: source.id, reference, kind, status, resourceId: found?.id || null, embedded };
     if (!references.some(r => r.id === id)) references.push(entry);
-    if (['missing', 'conflict', 'unsupported'].includes(status)) issues.push({ code: status, reference, message: status === 'conflict' ? 'Choose a file for ' + reference + '; several files have the same name.' : status === 'unsupported' ? 'Unsupported preview image: ' + reference + '. Use PNG or JPEG.' : 'Missing file: ' + reference });
+    if (['missing', 'conflict', 'unsupported'].includes(status)) issues.push({ code: status, reference, message: status === 'conflict' ? 'Choose a file for ' + reference + '; several files have the same name.' : status === 'unsupported' ? 'Unsupported preview image: ' + reference + '. Use PNG, JPEG or TGA.' : 'Missing file: ' + reference });
     return found;
   };
   if (!main) return { format, references, issues: [{ code: 'source', message: 'Choose a main model.' }], warnings, hasUV };

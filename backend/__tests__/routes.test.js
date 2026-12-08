@@ -22,13 +22,16 @@ test('mounts password recovery routes', () => {
 });
 
 test('user router exposes protected System Administration routes and is mounted by the app', () => {
-  mockModule('../src/controllers/userController', { getAllUsers() {}, getUserById() {}, updateAccountStatus() {} });
+  mockModule('../src/controllers/userController', { getAllUsers() {}, getUserById() {}, updateAccountStatus() {}, deactivationImpact() {}, accountHistory() {}, workspacesWithoutActiveOwner() {} });
   mockModule('../src/middleware/auth', (_req, _res, next) => next());
   const router = require('../src/routes/users');
   const signatures = routeSignatures(router);
-  assert.deepEqual(signatures.sort(), ['GET /', 'GET /:id', 'PATCH /:id/status'].sort());
+  assert.deepEqual(signatures.sort(), ['GET /', 'GET /:id', 'GET /:id/deactivation-impact', 'GET /:id/audit-events', 'PATCH /:id/status'].sort());
+  const adminSignatures = routeSignatures(require('../src/routes/admin'));
+  assert.deepEqual(adminSignatures.sort(), ['GET /system-health', 'GET /workspaces/without-active-owner']);
   const indexSource = fs.readFileSync(path.join(__dirname, '../src/index.js'), 'utf8');
   assert.match(indexSource, /app\.use\('\/api\/users', apiLimiter, userRoutes\)/);
+  assert.match(indexSource, /app\.use\('\/api\/admin', apiLimiter, require\('\.\/routes\/admin'\)\)/);
 });
 
 test('asset router exposes the backward-compatible replacement upload route', () => {
@@ -37,7 +40,7 @@ test('asset router exposes the backward-compatible replacement upload route', ()
   assert.match(routeSource, /workspaceAssetAccess/);
   assert.match(routeSource, /router\.post\('\/:id\/ai-result', internalAiAuth, storeAiResult\)/);
   assert.match(routeSource, /router\.get\('\/:id\/info', internalAiAuth, getAssetInfo\)/);
-  assert.match(routeSource, /router\.post\('\/:id\/versions\/upload'.*assetWriteAccess, modelUpload, uploadNewVersion\)/);
+  assert.match(routeSource, /router\.post\('\/:id\/versions\/upload'.*assetWriteAccess, trialUploadLimit, modelUpload, uploadNewVersion\)/);
   assert.match(routeSource, /router\.post\('\/:id\/versions'.*createVersion\)/);
 });
 

@@ -1,10 +1,16 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider, isTokenExpired, useAuth } from './AuthContext';
 import { readStoredSession, writeStoredSession, clearStoredSession } from '../auth/authStorage';
 import { teamService } from '../services/teamService';
+import AppShell from '../components/layout/AppShell';
+import TeamPage from '../pages/TeamPage';
 
 jest.mock('../services/authService', () => ({ authService: { logout: jest.fn().mockResolvedValue() } }));
+jest.mock('../components/layout/WorkspaceSwitcher', () => () => null);
+jest.mock('../components/layout/NotificationMenu', () => () => null);
+jest.mock('../components/common/SystemStatus', () => () => null);
 
 jest.mock('../services/teamService', () => ({ teamService: { current: jest.fn() } }));
 afterEach(() => { clearStoredSession(); jest.clearAllMocks(); });
@@ -79,4 +85,43 @@ test('late rename after switching updates only its list entry; after logout it c
   await act(async () => capturedAuth.logout());
   act(() => update({ id: 8, name: 'Late rename' }, token));
   expect(readStoredSession()).toBeNull(); expect(screen.getByText('List: none')).toBeInTheDocument();
+});
+
+test('governance navigation survives a workspace refresh and subsequent page changes', async () => {
+  const team = { id: 8, name: 'Studio', governanceEnabled: true };
+  writeStoredSession({ token: tokenWithExpiry(Date.now() / 1000 + 3600), user: {
+    id: 2, accountRole: 'user', role: 'workspaceOwner', teamRole: 'workspaceOwner', team,
+  } });
+  teamService.current.mockResolvedValue({ team: { ...team, members: [] }, role: 'workspaceOwner' });
+  const user = userEvent.setup();
+  render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={['/team']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/team" element={<TeamPage />} />
+            <Route path="/recycle-bin" element={<h1>Recycle bin</h1>} />
+            <Route path="/audit-log" element={<h1>Audit log</h1>} />
+            <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+            <Route path="/assets" element={<h1>Assets</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>
+  );
+  await screen.findByRole('heading', { name: /Studio/ });
+  const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }));
+  // A subsequent same-workspace details response may omit optional metadata.
+  teamService.current.mockResolvedValue({ team: { id: 8, name: 'Studio' }, role: 'workspaceOwner' });
+  await act(async () => window.dispatchEvent(new Event('aether:workspace-permissions-changed')));
+  for (const name of ['Recycle bin', 'Dashboard', 'Audit log', 'Assets']) {
+    await user.click(navigation.getByRole('link', { name, exact: true }));
+    expect(screen.getByRole('heading', { name, exact: true })).toBeInTheDocument();
+    expect(navigation.getByRole('link', { name: 'Recycle bin' })).toBeInTheDocument();
+    expect(navigation.getByRole('link', { name: 'Audit log' })).toBeInTheDocument();
+  }
+  teamService.current.mockResolvedValue({ team: { ...team, governanceEnabled: false }, role: 'workspaceOwner' });
+  await act(async () => window.dispatchEvent(new Event('aether:workspace-permissions-changed')));
+  expect(navigation.queryByRole('link', { name: 'Recycle bin' })).not.toBeInTheDocument();
+  expect(navigation.queryByRole('link', { name: 'Audit log' })).not.toBeInTheDocument();
 });

@@ -4,13 +4,17 @@ import { useLocation } from 'react-router-dom';
 function pageName(pathname) {
   if (pathname === '/dashboard') return 'Dashboard';
   if (pathname === '/assets') return 'Asset Library';
+  if (pathname === '/assets/review-names') return 'Review Suggested Names';
   if (/^\/assets\/[^/]+$/.test(pathname)) return 'Asset Details';
   if (pathname === '/upload') return 'Upload Asset';
   if (pathname === '/search') return 'Search Assets';
   if (pathname === '/workspace') return 'Workspace Setup';
   if (pathname === '/team') return 'Team Workspace';
+  if (pathname === '/recycle-bin') return 'Recycle Bin';
+  if (pathname === '/audit-log') return 'Workspace Audit Log';
   if (pathname === '/profile') return 'User Profile';
   if (pathname === '/admin/users') return 'System User Administration';
+  if (pathname === '/admin/health') return 'System Health';
   if (pathname === '/login') return 'Sign In';
   if (pathname === '/register') return 'Create Account';
   if (pathname === '/forgot-password') return 'Password Recovery';

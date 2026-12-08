@@ -15,6 +15,15 @@ RUN python -c "from keybert import KeyBERT; KeyBERT()"
 
 RUN python -c "import tensorflow_hub as hub; hub.load('https://tfhub.dev/google/yamnet/1')"
 
+COPY requirements-audio.txt .
+RUN pip install --no-cache-dir -r requirements-audio.txt
+
+COPY requirements-text.txt .
+RUN pip install --no-cache-dir -r requirements-text.txt
+
+COPY requirements-pdf.txt .
+RUN pip install --no-cache-dir -r requirements-pdf.txt
+
 COPY . .
 
 EXPOSE 8000

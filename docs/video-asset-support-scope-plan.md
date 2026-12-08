@@ -155,8 +155,8 @@
 | 2.7.3 Multi-Modal Local AI Tagging Pipeline | 补充抽帧、视觉推理、标签汇总与相关研究 |
 | 2.7.4 Hybrid Metadata Strategy | 在现有 3D 说明之外补充视频技术信息与语义标签的区分 |
 | 3.3 Construction / Cutover | 记录范围扩展和视频验证设计 |
-| Figure 4.12、Figure 4.18 | 区分上传完成、后台处理和人工审核；补充失败分支 |
-| Figure 4.15 Class Diagram | 复核现有通用实体是否足够，按实际设计局部调整 |
+| Figure 4.9、Figure 4.15 | 区分上传完成、后台处理和人工审核；补充失败分支 |
+| Figure 4.12 Class Diagram | 复核现有通用实体是否足够，按实际设计局部调整 |
 | 5.2.6–5.2.8 | 实现后更新详情、上传和搜索截图及说明 |
 | 6.3 / 6.4 | 更新局限、未实施功能和后续工作 |
 

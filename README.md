@@ -70,6 +70,9 @@ cp .env.example .env
 ### 3. Install Dependencies
 
 #### Backend
+
+For local Excel workbook uploads, install `openpyxl==3.1.5` and `defusedxml==0.7.1` in the backend Python environment. Set `WORKBOOK_PYTHON` to that interpreter if needed. The backend Docker image includes both packages.
+
 `ash
 cd backend
 npm install
@@ -125,11 +128,18 @@ Once the backend is running, visit http://localhost:3000/api-docs to view the in
 
 ## Usage
 
-Video assets now support bounded H.264/AAC MP4 uploads (50 MiB, 60 seconds,
-1080p in either orientation), protected current/history playback and sampled-frame
+Text assets support TXT, Markdown, JSON, XML, CSV, TSV, YAML, C#, JavaScript and GDScript. See [text asset formats and limits](docs/text-assets.md).
+
+Static TTF and OTF fonts have protected sample previews. Static PNGs can opt into single-clip grid playback and representative-frame CLIP suggestions. See [fonts and PNG sprite sheets](docs/font-sprite-assets.md).
+
+Standard RGB PSD assets preserve the original and expose protected saved-composite previews and read-only layer lists. See [PSD source artwork](docs/psd-assets.md).
+
+Video assets support H.264/AAC-LC MP4 and MOV, and VP8/VP9 WebM uploads (optional
+Opus/Vorbis audio for WebM; 100 MiB, 180 seconds, 1080p in either orientation), protected current/history playback and sampled-frame
 CLIP suggestions. Suggestions require Owner/original-uploader Manager review
 before becoming searchable tags. See [video setup and validation](docs/video-assets.md)
 for codec limits, migration, deployment, permissions and remaining evaluation work.
+See [expanded media formats](docs/expanded-media-formats.md) for WebP, TIFF, AAC M4A and MOV limits and AI behavior.
 
 1. Register a new account or log in with existing credentials.
 2. Upload assets through the interface.

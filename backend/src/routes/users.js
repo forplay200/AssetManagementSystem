@@ -12,6 +12,8 @@ router.use(authorizeAccountPermission('manageUsers'));
 
 router.get('/', userController.getAllUsers);
 router.get('/:id', userController.getUserById);
+router.get('/:id/deactivation-impact', userController.deactivationImpact);
+router.get('/:id/audit-events', userController.accountHistory);
 router.patch('/:id/status', userController.updateAccountStatus);
 
 module.exports = router;

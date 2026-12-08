@@ -34,3 +34,16 @@ export function canManageWorkspaceVocabulary(user, asset) {
   return matchingWorkspace(user, asset)
     && [WORKSPACE_ROLES.OWNER, WORKSPACE_ROLES.MANAGER].includes(user.teamRole);
 }
+
+// Why a member may only view an asset, worded to match canManageAsset: an Owner may change any asset,
+// a Manager only the assets they uploaded, and a Collaborator none.
+export function viewOnlyReason(user, asset) {
+  const uploader = asset?.uploaderName;
+  if (user?.teamRole === WORKSPACE_ROLES.COLLABORATOR) return 'Collaborators can view and comment. Only the uploader or a workspace owner can change assets.';
+  if (user?.teamRole === WORKSPACE_ROLES.MANAGER) {
+    return uploader
+      ? `Managers can edit assets they uploaded. This one was uploaded by ${uploader}, so only ${uploader} or a workspace owner can change it.`
+      : 'Managers can edit assets they uploaded. Only the uploader or a workspace owner can change this one.';
+  }
+  return `Only ${uploader ? `the uploader (${uploader})` : 'the uploader'} or a workspace owner can change this asset.`;
+}

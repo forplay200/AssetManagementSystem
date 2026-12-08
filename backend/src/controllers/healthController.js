@@ -1,6 +1,7 @@
 ﻿const db = require('../models');
 const redisClient = require('../redisClient');
 const { minioClient } = require('../utils/minioClient');
+const { workerLiveness } = require('../services/systemHealth');
 
 exports.getHealth = async (req, res) => {
   const health = {
@@ -39,6 +40,10 @@ exports.getHealth = async (req, res) => {
     health.status = 'error';
     health.services.minio = { status: 'error', error: error.message };
   }
+
+  // AI worker liveness for the sidebar status. Kept apart from `status` on purpose: a worker that is down or still loading
+  // its models delays AI results but does not make the API unhealthy, and deploy scripts treat any non-ok `status` as a failure.
+  health.ai = { worker: await workerLiveness(redisClient) };
 
   const statusCode = health.status === 'ok' ? 200 : 503;
   res.status(statusCode).json(health);

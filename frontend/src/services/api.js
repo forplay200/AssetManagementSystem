@@ -1,10 +1,14 @@
 import axios from 'axios';
 import { clearStoredSession, readStoredSession } from '../auth/authStorage';
+import { assetWriteId, getEditContext, clearEditContext, advanceEditContext } from './assetEditContext';
 
 const api = axios.create({
   baseURL: process.env.REACT_APP_API_URL || 'http://localhost:3000/api',
   timeout: 15000,
 });
+// Ask the browser to revalidate every read instead of reusing a stored reply, so a reply cached before the server sent
+// "no-store" (for example a 410 for an asset that has since been restored) is never shown again.
+api.defaults.headers.get['Cache-Control'] = 'no-cache';
 
 export function setAuthorizationToken(token) {
   if (token) api.defaults.headers.common.Authorization = `Bearer ${token}`;
@@ -14,6 +18,16 @@ export function setAuthorizationToken(token) {
 setAuthorizationToken(readStoredSession()?.token);
 
 api.interceptors.request.use((config) => {
+  const assetId = assetWriteId(config);
+  const edit = assetId && getEditContext(assetId);
+  if (edit) {
+    config.headers = config.headers || {};
+    for (const [name, value] of Object.entries({ 'X-Asset-Edit-Token': edit.token, 'X-Asset-Revision': String(edit.revision), 'X-Asset-Base-Version': edit.baseContentVersionId })) {
+      if (typeof config.headers.set === 'function') config.headers.set(name, value);
+      else config.headers[name] = value;
+    }
+    config.assetEdit = { assetId, token: edit.token };
+  }
   const storedSession = readStoredSession();
   const token = storedSession?.token;
   if (token) {
@@ -36,8 +50,18 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const edit = response.config?.assetEdit;
+    if (edit) {
+      if (response.data?.editingSessionRetained === true) advanceEditContext(edit.assetId, edit.token, response.data.revision);
+      else clearEditContext(edit.assetId, edit.token);
+    }
+    return response;
+  },
   (error) => {
+    if (error.config?.assetEdit && ['LOCK_EXPIRED', 'ASSET_LOCKED', 'REVISION_CONFLICT', 'PERMISSION_CHANGED', 'ASSET_TRASHED'].includes(error.response?.data?.code)) {
+      clearEditContext(error.config.assetEdit.assetId, error.config.assetEdit.token, 'expired');
+    }
     const hasSession = Boolean(readStoredSession()?.token);
     const invalidToken = error.response?.status === 400 && error.response?.data?.message === 'Invalid token.';
     const unauthorizedSession = error.response?.status === 401 && hasSession;

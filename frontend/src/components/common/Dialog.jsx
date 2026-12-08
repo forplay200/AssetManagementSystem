@@ -26,7 +26,7 @@ function updateModalLayers() {
   document.body.style.overflow = 'hidden';
 }
 
-export default function Dialog({ open, title, description, children, footer, onClose, busy = false, wide = false }) {
+export default function Dialog({ open, title, description, children, footer, onClose, busy = false, wide = false, drawer = false }) {
   const id = useId();
   const panel = useRef(null);
   const callbacks = useRef({ onClose, busy });
@@ -76,8 +76,8 @@ export default function Dialog({ open, title, description, children, footer, onC
 
   if (!open) return null;
   return createPortal(
-    <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose?.(); }}>
-      <section ref={panel} className={`dialog-panel ${wide ? 'dialog-panel-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined} aria-busy={busy || undefined} tabIndex={-1}>
+    <div className={`dialog-backdrop ${drawer ? 'dialog-backdrop-drawer' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose?.(); }}>
+      <section ref={panel} className={`dialog-panel ${wide ? 'dialog-panel-wide' : ''} ${drawer ? 'dialog-panel-drawer' : ''}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined} aria-busy={busy || undefined} tabIndex={-1}>
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 p-5">
           <div className="min-w-0"><h2 id={`${id}-title`} className="break-words font-display text-xl font-semibold text-zinc-100">{title}</h2>{description && <p id={`${id}-description`} className="mt-3 whitespace-pre-line text-sm leading-6 text-zinc-300">{description}</p>}</div>
           <button type="button" className="icon-action shrink-0" disabled={busy} onClick={onClose} aria-label="Close dialog"><X size={17} /></button>

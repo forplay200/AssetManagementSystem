@@ -1,18 +1,21 @@
-import { Box, FileAudio, FileCode2, FileJson, Image, Layers3 } from 'lucide-react';
+import { Box, FileAudio, FileCode2, FileJson, FileText, Film, Image, Layers3, Type } from 'lucide-react';
 import { assetType } from '../../utils/formatters';
 
 const typeMeta = {
   Image: { icon: Image, color: 'bg-violet-400' },
   Audio: { icon: FileAudio, color: 'bg-blue-400' },
   '3D Model': { icon: Box, color: 'bg-emerald-400' },
-  Script: { icon: FileCode2, color: 'bg-amber-400' },
-  Data: { icon: FileJson, color: 'bg-cyan-400' },
+  Video: { icon: Film, color: 'bg-pink-400' },
+  Scripts: { icon: FileCode2, color: 'bg-amber-400' },
+  'Data & Configuration': { icon: FileJson, color: 'bg-cyan-400' },
+  Documents: { icon: FileText, color: 'bg-indigo-400' },
+  Fonts: { icon: Type, color: 'bg-fuchsia-400' },
   Asset: { icon: Layers3, color: 'bg-zinc-500' },
 };
 
 export default function TypeDistribution({ assets }) {
   const counts = assets.reduce((result, asset) => {
-    const type = assetType(asset.mimetype);
+    const type = assetType(asset);
     result[type] = (result[type] || 0) + 1;
     return result;
   }, {});

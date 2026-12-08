@@ -21,6 +21,13 @@ test('video uses protected preview, stable file identity, inline playback and no
   expect(screen.getByLabelText('Video preview')).not.toHaveAttribute('controlslist');
   view.unmount(); expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:video');
 });
+test('audited video downloads use the explicit download action even for permitted downloaders', async () => {
+  assetService.getPreview.mockResolvedValue(new Blob(['video']));
+  render(<VideoPreview assetId="7" sourceFilename="a.mp4" canDownload auditDownloads />);
+  await waitFor(() => expect(screen.getByLabelText('Video preview')).toHaveAttribute('src', 'blob:video'));
+  expect(screen.getByLabelText('Video preview')).toHaveAttribute('controlslist', 'nodownload');
+  expect(screen.getByText(/Use the asset or version Download action/)).toBeInTheDocument();
+});
 test('history uses its own preview endpoint and cancels obsolete requests before creating an object URL', async () => {
   let finish;
   assetService.getVersionPreview.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
@@ -34,4 +41,18 @@ test('preview failure offers a retry', async () => {
   render(<VideoPreview assetId="7" sourceFilename="a.mp4" />);
   await userEvent.click(await screen.findByRole('button', { name: 'Retry preview' }));
   await waitFor(() => expect(screen.getByLabelText('Video preview')).toHaveAttribute('src', 'blob:video'));
+});
+test('large WebM loading displays progress, can be cancelled and releases obsolete responses', async () => {
+  let finish;
+  assetService.getPreview.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  render(<VideoPreview assetId="7" sourceFilename="large.webm" />);
+  const [, signal, options] = assetService.getPreview.mock.calls[0];
+  expect(options.video).toBe(true);
+  act(() => options.onDownloadProgress({ loaded: 30 * 1048576 }));
+  expect(screen.getByText('30.0 MiB loaded')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel loading' }));
+  expect(signal.aborted).toBe(true);
+  expect(screen.getByText('Video loading cancelled.')).toBeInTheDocument();
+  await act(async () => finish(new Blob(['late'])));
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
 });

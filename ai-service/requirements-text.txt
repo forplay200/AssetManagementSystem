@@ -1,0 +1,4 @@
+defusedxml==0.7.1
+markdown-it-py>=4,<5
+PyYAML>=6.0.2,<7
+py3langid==0.2.2

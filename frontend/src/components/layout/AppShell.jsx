@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, FolderOpen, LayoutDashboard, LogOut, Menu, Search, Upload, UserRound, UsersRound } from 'lucide-react';
+import { Activity, Building2, FolderOpen, LayoutDashboard, LogOut, Menu, Search, Upload, UserRound, UsersRound, Trash2, History } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { accountRoleLabel, isSystemAdministrator, workspaceRoleLabel } from '../../auth/roles';
@@ -9,6 +9,7 @@ import SystemStatus from '../common/SystemStatus';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import Dialog from '../common/Dialog';
 import { useLeaveGuard } from '../../context/UnsavedChangesContext';
+import NotificationMenu from './NotificationMenu';
 
 const navigation = [
   { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, permission: 'viewAsset', workspaceOnly: true },
@@ -16,8 +17,11 @@ const navigation = [
   { label: 'Search', to: '/search', icon: Search, permission: 'viewAsset', workspaceOnly: true },
   { label: 'Upload', to: '/upload', icon: Upload, permission: 'uploadAsset', workspaceOnly: true },
   { label: 'Team', to: '/team', icon: UsersRound, teamOnly: true, workspaceOnly: true },
+  { label: 'Recycle bin', to: '/recycle-bin', icon: Trash2, permission: 'viewAsset', workspaceOnly: true, governanceOnly: true },
+  { label: 'Audit log', to: '/audit-log', icon: History, permission: 'viewAsset', workspaceOnly: true, governanceOnly: true },
   { label: 'Workspace setup', to: '/workspace', icon: Building2, workspaceOnly: true },
   { label: 'System users', to: '/admin/users', icon: UsersRound, permission: 'manageUsers', systemOnly: true },
+  { label: 'System health', to: '/admin/health', icon: Activity, permission: 'manageUsers', systemOnly: true },
 ];
 
 function Sidebar({ onNavigate }) {
@@ -32,7 +36,7 @@ function Sidebar({ onNavigate }) {
       {!systemAdministrator && <WorkspaceSwitcher onNavigate={onNavigate} />}
       <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-5" aria-label="Main navigation">
         <p className="mb-3 px-3 font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">{systemAdministrator ? 'Platform' : 'Workspace'}</p>
-        {navigation.filter((item) => (!item.permission || can(item.permission)) && (!item.teamOnly || user?.team) && (!item.systemOnly || systemAdministrator) && (!item.workspaceOnly || !systemAdministrator)).map(({ label, to, icon: Icon }) => (
+        {navigation.filter((item) => (!item.permission || can(item.permission)) && (!item.governanceOnly || user?.team?.governanceEnabled) && (!item.teamOnly || user?.team) && (!item.systemOnly || systemAdministrator) && (!item.workspaceOnly || !systemAdministrator)).map(({ label, to, icon: Icon }) => (
           <NavLink
             key={to}
             to={to}
@@ -44,10 +48,12 @@ function Sidebar({ onNavigate }) {
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-white/[0.08] p-4">
-        <p className="mb-2 font-mono text-xs uppercase tracking-wider text-zinc-400">System status</p>
-        <SystemStatus />
-      </div>
+      {systemAdministrator && (
+        <div className="border-t border-white/[0.08] p-4">
+          <p className="mb-2 font-mono text-xs uppercase tracking-wider text-zinc-400">System status</p>
+          <SystemStatus />
+        </div>
+      )}
     </>
   );
 }
@@ -55,7 +61,7 @@ function Sidebar({ onNavigate }) {
 export default function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const { user, logout, refreshTeam } = useAuth();
+  const { user, token, logout, refreshTeam } = useAuth();
   const { can } = usePermissions();
   const navigate = useNavigate();
   const requestLeave = useLeaveGuard();
@@ -94,7 +100,8 @@ export default function AppShell() {
               aria-label="Search assets by name or filename"
             />
             <span className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-white/10 px-1.5 py-0.5 font-mono text-xs text-zinc-400 sm:block">ENTER</span>
-          </form> : <div className="min-w-0 flex-1"><p className="font-display text-sm font-semibold text-zinc-200">Platform administration</p><p className="mt-0.5 font-mono text-xs uppercase tracking-wider text-zinc-400">Account oversight</p></div>}
+          </form> : <div className="min-w-0 flex-1"><p className="font-display text-sm font-semibold text-zinc-200">{systemAdministrator ? 'Platform administration' : 'Workspace setup'}</p><p className="mt-0.5 font-mono text-xs uppercase tracking-wider text-zinc-400">{systemAdministrator ? 'Account oversight' : 'Workspace onboarding'}</p></div>}
+          {user?.team?.governanceEnabled && !systemAdministrator && <NotificationMenu key={`${token}:${user.team.id}`} />}
           <div className="ml-auto flex items-center gap-3 border-l border-white/[0.08] pl-3 sm:pl-5">
             <Link to="/profile" className="grid h-9 w-9 place-items-center rounded bg-violet-500/15 text-aether-primary transition hover:bg-violet-500/25" aria-label="Open profile">
               <UserRound size={18} />
@@ -103,7 +110,9 @@ export default function AppShell() {
               <p className="max-w-32 truncate text-sm font-medium text-zinc-200">{user?.username || 'User'}</p>
               <p className="font-mono text-xs uppercase text-zinc-400">{user?.teamRole ? workspaceRoleLabel(user.teamRole) : accountRoleLabel(user?.accountRole || user?.role)}</p>
             </Link>
-            <button className="icon-action" onClick={() => requestLeave(logout)} aria-label="Log out" title="Log out">
+            <button className="icon-action" onClick={() => requestLeave(logout, {
+              confirmAction: { title: 'Log out?', description: 'You will need to sign in again to access your account.', confirmLabel: 'Log out', cancelLabel: 'Stay signed in' }
+            })} aria-label="Log out" title="Log out">
               <LogOut size={17} />
             </button>
           </div>

@@ -8,7 +8,7 @@ import { loadModelPackage } from '../../utils/loadModelPackage';
 
 export function modelFormat(info = {}) {
   const extension = (info.originalname || '').split('.').pop()?.toLowerCase();
-  return ['obj', 'fbx'].includes(extension) ? extension : '';
+  return ['obj', 'fbx', 'glb'].includes(extension) ? extension : '';
 }
 
 export function parseModelBuffer(buffer, format) {
@@ -39,11 +39,17 @@ function prepareModel(model) {
   return size;
 }
 
-export default function ThreeModelPreview({ assetId, info, localPackage, versionId }) {
+export default function ThreeModelPreview({ assetId, info, localPackage, versionId, recycleCycleId }) {
   const containerRef = useRef(null);
   const [state, setState] = useState({ loading: true, error: '', warnings: [], geometryOnly: false });
   const [viewMode, setViewMode] = useState('materials');
   const applyModeRef = useRef(null);
+  const animationControls = useRef(null);
+  const [clips, setClips] = useState([]);
+  const [clipIndex, setClipIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [loop, setLoop] = useState(true);
+  const [hasSkin, setHasSkin] = useState(false);
   const format = modelFormat(info);
 
   useEffect(() => {
@@ -56,14 +62,16 @@ export default function ThreeModelPreview({ assetId, info, localPackage, version
     let loaded;
     let grid;
     let geometryMaterial;
+    let mixer;
     const originalMaterials = [];
     const releaseModel = () => { originalMaterials.forEach(([mesh, material]) => { mesh.material = material; }); loaded?.dispose(); geometryMaterial?.dispose(); grid?.geometry.dispose(); grid?.material.dispose(); };
 
     const initialize = async () => {
       setState({ loading: true, error: '', warnings: [], geometryOnly: false });
       setViewMode('materials');
+      setClips([]); setClipIndex(0); setPlaying(false); setLoop(true); setHasSkin(false);
       try {
-        loaded = await loadModelPackage({ assetId, info, localPackage, versionId });
+        loaded = await loadModelPackage({ assetId, info, localPackage, versionId, recycleCycleId });
         model = loaded.model;
         if (!active || !containerRef.current) { loaded.dispose(); return; }
 
@@ -97,10 +105,40 @@ export default function ThreeModelPreview({ assetId, info, localPackage, version
         fillLight.position.set(-5, 2, -4);
         scene.add(fillLight);
         geometryMaterial = new THREE.MeshPhongMaterial({ color: 0xb8bec7 });
-        model.traverse(mesh => { if (mesh.isMesh) originalMaterials.push([mesh, mesh.material]); });
+        let skinned = false;
+        model.traverse(mesh => {
+          if (mesh.isMesh) originalMaterials.push([mesh, mesh.material]);
+          if (mesh.isSkinnedMesh) { skinned = true; mesh.frustumCulled = false; }
+        });
         applyModeRef.current = mode => originalMaterials.forEach(([mesh, material]) => { mesh.material = mode === 'geometry' ? geometryMaterial : material; });
-        const size = prepareModel(model);
-        scene.add(model);
+        const frame = new THREE.Group();
+        frame.add(model);
+        const size = prepareModel(frame);
+        scene.add(frame);
+        const animations = (model.animations || []).filter(clip => Number.isFinite(clip.duration) && clip.duration > 0);
+        if (animations.length) {
+          mixer = new THREE.AnimationMixer(model);
+          for (const [mesh] of originalMaterials) mesh.frustumCulled = false;
+          let action;
+          const setLoopMode = repeat => action.setLoop(repeat ? THREE.LoopRepeat : THREE.LoopOnce, repeat ? Infinity : 1);
+          animationControls.current = {
+            select(index, repeat) {
+              mixer.stopAllAction();
+              action = mixer.clipAction(animations[index]).reset().play();
+              action.clampWhenFinished = true;
+              setLoopMode(repeat);
+              mixer.update(0);
+              action.paused = true;
+            },
+            toggle(play) {
+              if (play && action.time >= action.getClip().duration) action.reset().play();
+              action.paused = !play;
+            },
+            setLoop: setLoopMode,
+          };
+          mixer.addEventListener('finished', () => setPlaying(false));
+          animationControls.current.select(0, true);
+        }
         grid = new THREE.GridHelper(12, 24, 0x52525b, 0x27272a);
         grid.position.y = -(size.y / 2) - 0.03;
         scene.add(grid);
@@ -117,13 +155,18 @@ export default function ThreeModelPreview({ assetId, info, localPackage, version
         });
         resizeObserver.observe(container);
 
-        const renderFrame = () => {
+        let lastFrame = performance.now();
+        const renderFrame = (now = performance.now()) => {
           if (!active) return;
+          mixer?.update(Math.min((now - lastFrame) / 1000, 0.1));
+          lastFrame = now;
           controls.update();
           renderer.render(scene, camera);
           animationFrame = requestAnimationFrame(renderFrame);
         };
         renderFrame();
+        setClips(animations);
+        setHasSkin(skinned);
         setState({ loading: false, error: '', warnings: loaded.warnings, geometryOnly: loaded.geometryOnly });
       } catch (error) {
         controls?.dispose();
@@ -141,11 +184,14 @@ export default function ThreeModelPreview({ assetId, info, localPackage, version
       resizeObserver?.disconnect();
       controls?.dispose();
       applyModeRef.current = null;
+      animationControls.current = null;
+      mixer?.stopAllAction();
+      if (model) mixer?.uncacheRoot(model);
       releaseModel();
       renderer?.dispose();
       renderer?.domElement?.remove();
     };
-  }, [assetId, format, info.originalname, info.filename, info.package?.packageId, localPackage, versionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [assetId, format, info.originalname, info.filename, info.package?.packageId, localPackage, versionId, recycleCycleId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="relative min-h-[360px] overflow-hidden bg-zinc-950 sm:min-h-[460px]" aria-label={`${format.toUpperCase()} 3D model viewer`}>
@@ -157,6 +203,18 @@ export default function ThreeModelPreview({ assetId, info, localPackage, version
           <span className="rounded border border-white/10 bg-black/70 px-2 py-1 text-xs text-zinc-300">{state.geometryOnly ? 'Geometry-only package' : state.warnings.length ? 'Materials need attention' : 'Materials ready'}</span>
           {!state.geometryOnly && <button type="button" className="rounded border border-white/10 bg-black/70 px-2 py-1 text-xs text-zinc-300" onClick={() => { const next = viewMode === 'materials' ? 'geometry' : 'materials'; applyModeRef.current?.(next); setViewMode(next); }}>{viewMode === 'materials' ? 'Show geometry' : 'Show materials'}</button>}
         </div>
+        {clips.length > 0 && <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded border border-white/10 bg-black/80 p-2 text-xs text-zinc-200">
+          <select aria-label="Animation clip" className="max-w-full rounded bg-zinc-900 p-1" value={clipIndex} onChange={event => {
+            const index = Number(event.target.value);
+            setClipIndex(index); setPlaying(false); animationControls.current?.select(index, loop);
+          }}>
+            {clips.map((clip, index) => <option key={index} value={index}>{clip.name?.trim() || `Animation ${index + 1}`} · {clip.duration.toFixed(2)} s</option>)}
+          </select>
+          <button type="button" className="secondary-button h-8 text-xs" onClick={() => { animationControls.current?.toggle(!playing); setPlaying(!playing); }}>{playing ? 'Pause' : 'Play'}</button>
+          <button type="button" className="secondary-button h-8 text-xs" onClick={() => { animationControls.current?.select(clipIndex, loop); setPlaying(false); }}>Reset</button>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={loop} onChange={event => { setLoop(event.target.checked); animationControls.current?.setLoop(event.target.checked); }} />Loop</label>
+          <span className="text-zinc-400">{clips.length} {clips.length === 1 ? 'clip' : 'clips'}{hasSkin && ' · Skinned'}</span>
+        </div>}
         {state.warnings.length > 0 && <details className="rounded border border-amber-400/20 bg-black/80 px-3 py-2 text-xs text-amber-200"><summary className="cursor-pointer">{state.warnings.length} material / resource notices</summary><ul className="mt-2 max-h-28 space-y-1 overflow-auto">{state.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
       </div>}
       {!state.loading && !state.error && <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2"><span className="rounded border border-white/[0.08] bg-black/60 px-2.5 py-1.5 font-mono text-xs uppercase tracking-wider text-zinc-400 backdrop-blur"><Box size={11} className="mr-1.5 inline" />{format}</span><span className="rounded border border-white/[0.08] bg-black/60 px-2.5 py-1.5 font-mono text-xs uppercase tracking-wider text-zinc-400 backdrop-blur"><Move3D size={11} className="mr-1.5 inline" />Drag rotate · Shift-drag pan · Scroll zoom</span></div>}

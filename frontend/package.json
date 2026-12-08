@@ -14,6 +14,10 @@
     "@testing-library/user-event": "^14.5.2",
     "axios": "^1.7.9",
     "lucide-react": "^0.468.0",
+    "marked": "^18.2.0",
+    "papaparse": "^5.7.1",
+    "pdfjs-dist": "6.5.438",
+    "prismjs": "^1.30.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.1",
@@ -29,7 +33,9 @@
     "tailwindcss": "^3.4.17"
   },
   "scripts": {
+    "prestart": "node scripts/copy-pdf-worker.js",
     "start": "react-scripts start",
+    "prebuild": "node scripts/copy-pdf-worker.js",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "lint": "eslint src --ext .js,.jsx",
@@ -37,7 +43,7 @@
   },
   "jest": {
     "transformIgnorePatterns": [
-      "node_modules/(?!three/examples/jsm/)"
+      "node_modules/(?!(three/examples/jsm/|marked/))"
     ]
   },
   "browserslist": {

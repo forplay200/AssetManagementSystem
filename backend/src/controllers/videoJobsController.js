@@ -17,6 +17,8 @@ exports.current = handle(async (req, res) => {
   if (!asset) throw Object.assign(new Error('Asset not found.'), { status: 404 });
   const job = asset.currentAiJobId ? await AssetAiJob.findByPk(asset.currentAiJobId) : null;
   const value = jobs.publicJob(job);
+  // Only members who may edit the asset see the suggestions; others still get the status and sampled frames (used for thumbnails).
+  if (value && !canManageAsset(req.user, asset)) value.candidates = [];
   if (value?.candidates.some(c => c.tagId)) {
     const ids = new Set((await asset.getTags()).map(t => t.id));
     value.candidates = value.candidates.map(c => c.tagId ? { ...c, tagLinked: ids.has(c.tagId) } : c);
@@ -39,18 +41,22 @@ exports.frame = handle(async (req, res) => {
   res.set({ 'Content-Type': 'image/jpeg', 'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store' });
   stream.on('error', error => res.destroy(error)); res.once('close', () => stream.destroy()); stream.pipe(res);
 });
-exports.review = handle(async (req, res) => res.json(await jobs.review(req.params.id, req.params.jobId, req.user, req.body.decisions)));
+exports.review = handle(async (req, res) => res.json(await jobs.review(req.params.id, req.params.jobId, req.user, req.body.decisions, req)));
 exports.claim = handle(async (req, res) => res.json(await jobs.claim(req.params.id, req.params.jobId, req.body.sourceFilename)));
 exports.heartbeat = handle(async (req, res) => res.json(await jobs.heartbeat(req.params.id, req.params.jobId, req.body.leaseToken, req.body.stage)));
 exports.result = handle(async (req, res) => res.json({ job: await jobs.complete(req.params.id, req.params.jobId, req.body.leaseToken, req.body) }));
 exports.enqueue = async (req, res, assetId) => {
-  const job = await sequelize.transaction(async transaction => {
+  const { job, edit } = await sequelize.transaction(async transaction => {
     const asset = await Asset.findByPk(assetId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!asset) throw Object.assign(new Error('Asset not found.'), { status: 404 });
     if (!canManageAsset(req.user, asset)) throw Object.assign(new Error(ASSET_WRITE_DENIED), { status: 403 });
+    const edits = require('../services/assetEditSessions');
+    await edits.guard(asset, req, transaction);
     if (!jobs.isVideo(asset)) throw Object.assign(new Error('The asset file changed. Reload it before starting video analysis.'), { status: 409 });
-    return jobs.create(asset, req.user.id, transaction, req.body.regenerate === true);
+    const job = await jobs.create(asset, req.user.id, transaction, req.body.regenerate === true);
+    const edit = await edits.finish(asset, req, transaction, 'asset.ai_requested', req.auditBefore, { keepEditing: true });
+    return { job, edit };
   });
   await jobs.dispatch(job);
-  res.status(201).json({ job: jobs.publicJob(job) });
+  res.status(201).json({ job: jobs.publicJob(job), ...edit });
 };
