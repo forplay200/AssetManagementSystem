@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Filter, ListChecks, RotateCcw, Search as SearchIcon } from 'lucide-react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import AssetGrid, { AssetGridSkeleton } from '../components/assets/AssetGrid';
 import AssetList, { AssetListSkeleton } from '../components/assets/AssetList';
 import AssetViewControls, { AssetSortControls, readAssetSort, writeAssetSort } from '../components/assets/AssetViewControls';
@@ -12,12 +12,35 @@ import { UNFILED, pathLabel } from '../utils/folders';
 import BulkActionBar from '../components/assets/BulkActionBar';
 import EmptyState from '../components/common/EmptyState';
 import PageHeader from '../components/common/PageHeader';
+import SuggestInput, { Highlight } from '../components/common/SuggestInput';
+import AssetTypeIcon from '../components/assets/AssetTypeIcon';
+import { currentTagToken, earlierTags, tagTokens, withChosenTag } from '../utils/tagInput';
 import { getApiError } from '../services/api';
 import { assetService } from '../services/assetService';
 import { teamService } from '../services/teamService';
 
 import { assetTypeOptions, legacyTextOption } from '../utils/textAssets';
 import { CATEGORY_OPTIONS } from '../utils/metadataFields';
+
+const suggestNames = query => assetService.suggest({ field: 'name', q: query });
+const suggestTags = (query, text) => assetService.suggest({ field: 'tag', q: query, exclude: earlierTags(text) });
+
+function renderNameSuggestion(item, query) {
+  return <>
+    <span className="shrink-0 text-zinc-400" aria-hidden="true"><AssetTypeIcon asset={item} size={16} /></span>
+    <span className="min-w-0 flex-1 truncate"><Highlight text={item.displayName} query={query} />{item.matchedFilename && <span className="ml-2 text-xs text-zinc-500"><Highlight text={item.matchedFilename} query={query} /></span>}</span>
+  </>;
+}
+
+const nameSuggestionLabel = item => item.matchedFilename ? `${item.displayName}, file ${item.matchedFilename}` : item.displayName;
+const tagSuggestionLabel = item => `${item.name}, ${item.count} ${item.count === 1 ? 'asset' : 'assets'}`;
+
+function renderTagSuggestion(item, query) {
+  return <>
+    <span className="min-w-0 flex-1 truncate"><Highlight text={item.name} query={query} /></span>
+    <span className="shrink-0 font-mono text-xs text-zinc-400">· {item.count}</span>
+  </>;
+}
 
 // folder is "" (any), "unfiled" or a folder ID; subfolders is "" (included) or "no".
 const initialFilters = { filename: '', metadata: '', q: '', documentContent: '', tags: '', category: '', type: '', dateFrom: '', dateTo: '', creator: '', folder: '', subfolders: '' };
@@ -49,6 +72,8 @@ export default function SearchPage() {
   const urlFilters = useMemo(() => Object.fromEntries(new URLSearchParams(filterKey)), [filterKey]);
   const [filters, setFilters] = useState(urlFilters);
   const location = useLocation();
+  const navigate = useNavigate();
+  const openSuggestedAsset = item => navigate(`/assets/${item.id}`, { state: { from: location.pathname + location.search } });
   const sequence = useRef(0);
   const restored = useRef(false);
   const { view, page, pageSize, key, resultsRef, changeView, changePage, keepView, restoreAnchor } = useAssetView(searchParams, setSearchParams);
@@ -128,7 +153,10 @@ export default function SearchPage() {
   const submit = (event) => {
     event.preventDefault();
     if (dateError) { setAdvanced(true); return; }
-    const clean = Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
+    // Tags are tidied to "a, b": a typed trailing comma or empty entries mean nothing.
+    const clean = Object.fromEntries(Object.entries(filters)
+      .map(([key, value]) => [key, key === 'tags' ? tagTokens(value).filter(Boolean).join(', ') : value.trim()])
+      .filter(([, value]) => value));
     const next = keepView(new URLSearchParams({ ...clean, submitted: '1' }));
     for (const param of ['sort', 'direction']) {
       if (searchParams.has(param)) next.set(param, searchParams.get(param));
@@ -154,14 +182,33 @@ export default function SearchPage() {
       <PageHeader eyebrow="Advanced retrieval" title="Search Assets" description="Find assets by display name or filename, metadata, AI enrichment, extracted document text, tag, type, upload date, or creator." />
       <form className="panel mb-6 p-5" onSubmit={submit}>
         <div className="grid gap-4 lg:grid-cols-3">
-          <label><span className="label">Asset name or filename</span><div className="relative mt-2"><SearchIcon size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" /><input className="input w-full pl-9" value={filters.filename} onChange={(event) => setFilters({ ...filters, filename: event.target.value })} placeholder="e.g. forest_tileset" /></div></label>
+          <div>
+            <label htmlFor="search-name" className="label">Asset name or filename</label>
+            <div className="relative mt-2">
+              <SearchIcon size={16} className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-zinc-400" />
+              <SuggestInput id="search-name" className="input w-full pl-9" value={filters.filename} onChange={value => setFilters(current => ({ ...current, filename: value }))} placeholder="e.g. forest_tileset"
+                heading="Suggestions from this workspace" emptyText="No matching assets" fetchSuggestions={suggestNames} getKey={item => item.id} getLabel={nameSuggestionLabel} renderItem={renderNameSuggestion}
+                onSelect={openSuggestedAsset} footer={{ label: 'Search with current filters', onActivate: () => submit({ preventDefault() {} }) }} />
+            </div>
+          </div>
           <label><span className="label">Metadata text</span><input className="input mt-2 w-full" value={filters.metadata} onChange={(event) => setFilters({ ...filters, metadata: event.target.value })} placeholder="Description, project or custom fields" /></label>
-          <label><span className="label">AI metadata</span><input className="input mt-2 w-full" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} placeholder="Tag, keyword, transcript, or summary" /></label>
+          <div>
+            <label htmlFor="search-tags" className="label">Tags</label>
+            <div className="mt-2">
+              <SuggestInput id="search-tags" className="input w-full" value={filters.tags} onChange={value => setFilters(current => ({ ...current, tags: value }))} placeholder="environment, pixel-art"
+                heading="Suggestions from this workspace" emptyText="No matching tags" queryFrom={currentTagToken} fetchSuggestions={suggestTags} getKey={item => item.name} getLabel={tagSuggestionLabel} renderItem={renderTagSuggestion}
+                onSelect={item => setFilters(current => ({ ...current, tags: withChosenTag(current.tags, item.name) }))} />
+            </div>
+          </div>
           <label className="lg:col-span-3"><span className="label">Document content</span><input className="input mt-2 w-full" maxLength={200} value={filters.documentContent} onChange={(event) => setFilters({ ...filters, documentContent: event.target.value })} placeholder="Words in extracted PDF text" aria-describedby="document-content-help" /><span id="document-content-help" className="mt-1 block text-xs text-zinc-400">Searches text extracted from the first 20 pages of each PDF (up to 2 MiB). Scanned pages without a text layer are not searchable.</span></label>
         </div>
         <button type="button" className="secondary-button mt-4" aria-expanded={advanced} aria-controls="advanced-search-filters" onClick={() => setAdvanced(!advanced)}>Advanced filters</button>
         <div id="advanced-search-filters" hidden={!advanced} className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label><span className="label">Tags</span><input className="input mt-2 w-full" value={filters.tags} onChange={(event) => setFilters({ ...filters, tags: event.target.value })} placeholder="environment, pixel-art" /></label>
+          <div>
+            {/* Accepted AI tag suggestions are saved as repository tags (the Tags field), not in the asset's AI metadata. */}
+            <label><span className="label">AI metadata</span><input className="input mt-2 w-full" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} placeholder="Transcript, keyword, or video tag" aria-describedby="ai-metadata-help" /></label>
+            <p id="ai-metadata-help" className="mt-1 text-xs leading-5 text-zinc-400">Searches text the AI keeps on the asset: audio transcripts and keywords, and video tags.</p>
+          </div>
           <label className="min-w-0"><span className="label">Category</span><select className="input mt-2 min-w-0 w-full" value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })}><option value="">Any category</option>{CATEGORY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}{filters.category && !CATEGORY_OPTIONS.includes(filters.category) && <option value={filters.category}>{filters.category}</option>}</select></label>
           <label className="min-w-0"><span className="label">Asset type</span><select className="input mt-2 min-w-0 w-full" value={filters.type} onChange={(event) => setFilters({ ...filters, type: event.target.value })}>{(filters.type === 'text' ? [...assetTypeOptions, legacyTextOption] : assetTypeOptions).map(([value, label, extensions]) => <option key={value} value={value}>{label}{extensions.length > 0 && ' (' + extensions.map(ext => '.' + ext).join(', ') + ')'}</option>)}</select></label>
           <fieldset className="min-w-0">

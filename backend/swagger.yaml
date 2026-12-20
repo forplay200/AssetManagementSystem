@@ -926,6 +926,30 @@ paths:
       responses:
         '200':
           description: Asset details
+  /assets/suggest:
+    get:
+      summary: Name or tag suggestions for the Search page, from the current workspace only
+      description: At most 8 items, best matches first (starts with the text, then a word starts with it, then contains it). hasMore says whether more matched; no total is counted. Tags count only this workspace's assets that are not in the recycle bin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: field
+          required: true
+          schema: { type: string, enum: [name, tag] }
+        - in: query
+          name: q
+          required: true
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: exclude
+          schema: { type: string }
+          description: Tag suggestions only. Tags already typed, comma-separated (at most 20 used); left out before the top 8 are chosen.
+      responses:
+        '200':
+          description: "Names: `{ items: [{ id, displayName, originalname, mimetype, matchedFilename? }], hasMore }`. Tags: `{ items: [{ name, count }], hasMore }`."
+        '400':
+          description: Invalid field or text longer than 80 characters
   /assets/creators:
     get:
       summary: List uploaders who still have assets in the current workspace library

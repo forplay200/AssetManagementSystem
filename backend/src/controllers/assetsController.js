@@ -555,6 +555,17 @@ function withDocumentMatches(result, document, asset) {
       scannedPages: text?.scannedPages?.length || 0, pageCount: asset.metadata?.pdf?.pageCount || null, limitReached: text?.limitReached || null } };
 }
 
+// Search-page suggestions for asset names and tags in the current workspace (see utils/searchSuggest.js).
+exports.suggestAssets = async (req, res) => {
+  try {
+    const { status, body } = await require('../utils/searchSuggest').suggest(sequelize, req.query, workspaceAssetScope(req));
+    return res.status(status).json(body);
+  } catch (error) {
+    logger.error(error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
 // Uploaders who still have assets in the current library, so former members stay searchable until their last asset is gone.
 exports.listCreators = async (req, res) => {
   try {

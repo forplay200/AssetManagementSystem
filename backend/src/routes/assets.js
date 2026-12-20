@@ -113,6 +113,7 @@ router.get('/:id/versions/:versionId/download', workspaceAuth, authorizePermissi
 router.delete('/:id', workspaceAuth, authorizePermission('deleteAsset'), workspaceAssetAccess, deleteAsset);
 
 router.get('/search', workspaceAuth, authorizePermission('viewAsset'), searchAssets);
+router.get('/suggest', workspaceAuth, authorizePermission('viewAsset'), require('../controllers/assetsController').suggestAssets);
 router.get('/creators', workspaceAuth, authorizePermission('viewAsset'), require('../controllers/assetsController').listCreators);
 
 

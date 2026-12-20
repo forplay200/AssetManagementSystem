@@ -74,6 +74,12 @@ export const assetService = {
     const { data } = await api.get('/assets/creators');
     return data;
   },
+  // Search-page suggestions: field is 'name' or 'tag'; exclude lists tags already typed.
+  async suggest({ field, q, exclude = [] }) {
+    const params = { field, q, ...(exclude.length ? { exclude: exclude.join(',') } : {}) };
+    const { data } = await api.get('/assets/suggest', { params });
+    return data;
+  },
   async getInfo(assetId) {
     const { data } = await api.get(`/assets/${assetId}/details`);
     return data;

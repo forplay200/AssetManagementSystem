@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import SearchPage from './SearchPage';
 import { assetService } from '../services/assetService';
 import { teamService } from '../services/teamService';
 
 jest.mock('../services/folderService', () => ({ folderService: { list: jest.fn(), create: jest.fn(), rename: jest.fn(), remove: jest.fn() } }));
-jest.mock('../services/assetService', () => ({ assetService: { search: jest.fn(), creators: jest.fn() } }));
+jest.mock('../services/assetService', () => ({ assetService: { search: jest.fn(), creators: jest.fn(), suggest: jest.fn() } }));
 jest.mock('../services/teamService', () => ({ teamService: { current: jest.fn() } }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 jest.mock('../components/assets/AssetGrid', () => ({
@@ -19,6 +20,7 @@ beforeEach(() => {
   localStorage.removeItem('aether.asset-view');
   teamService.current.mockResolvedValue({ team: { members: [] } });
   assetService.creators.mockResolvedValue({ creators: [] });
+  assetService.suggest.mockResolvedValue({ items: [], hasMore: false });
 });
 
 test('requests and displays subsequent search result pages with the active filters', async () => {
@@ -151,4 +153,75 @@ test('former members who still have assets are listed in their own group', async
   expect(names(await within(creator).findByRole('group', { name: 'Former members' }))).toEqual(['Ann']);
   expect(names(within(creator).getByRole('group', { name: 'Members' }))).toEqual(['Ben']);
   expect(within(creator).getAllByRole('option')[0]).toHaveTextContent('Anyone');
+});
+
+test('Tags sit with the main fields and AI metadata, with its description, is under Advanced filters', async () => {
+  render(<MemoryRouter initialEntries={['/search']}><SearchPage /></MemoryRouter>);
+  expect(screen.getByLabelText('Tags')).toBeVisible();
+  const aiMetadata = screen.getByLabelText('AI metadata');
+  expect(aiMetadata).not.toBeVisible();
+  expect(aiMetadata).toHaveAttribute('placeholder', 'Transcript, keyword, or video tag');
+  expect(aiMetadata).toHaveAccessibleDescription('Searches text the AI keeps on the asset: audio transcripts and keywords, and video tags.');
+  fireEvent.click(screen.getByRole('button', { name: 'Advanced filters' }));
+  expect(aiMetadata).toBeVisible();
+});
+
+const emptyResults = { data: [], totalItems: 0, totalPages: 1, currentPage: 1 };
+
+test('choosing a name suggestion opens the asset', async () => {
+  assetService.search.mockResolvedValue(emptyResults);
+  assetService.suggest.mockResolvedValue({ items: [{ id: 7, displayName: 'UAT_door.png', originalname: 'UAT_door.png', mimetype: 'image/png' }], hasMore: true });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/search']}><Routes><Route path="/search" element={<SearchPage />} /><Route path="/assets/:id" element={<p>Asset page</p>} /></Routes></MemoryRouter>);
+  await user.type(screen.getByRole('combobox', { name: 'Asset name or filename' }), 'u');
+  expect(await screen.findByRole('option', { name: 'UAT_door.png' })).toBeInTheDocument();
+  expect(screen.getByText(/Suggestions from this workspace · first 8 shown/i)).toBeInTheDocument();
+  expect(assetService.suggest).toHaveBeenLastCalledWith({ field: 'name', q: 'u' });
+  await user.click(screen.getByRole('option', { name: 'UAT_door.png' }));
+  expect(await screen.findByText('Asset page')).toBeInTheDocument();
+});
+
+test('Search with current filters runs the full search with every form filter', async () => {
+  assetService.search.mockResolvedValue(emptyResults);
+  assetService.suggest.mockResolvedValue({ items: [{ id: 7, displayName: 'door_a.png', originalname: 'door_a.png', mimetype: 'image/png' }], hasMore: false });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/search']}><SearchPage /></MemoryRouter>);
+  await user.type(screen.getByLabelText('Metadata text'), 'castle');
+  await user.type(screen.getByRole('combobox', { name: 'Asset name or filename' }), 'door');
+  await user.click(await screen.findByRole('option', { name: 'Search with current filters' }));
+  await waitFor(() => expect(assetService.search).toHaveBeenCalledWith(expect.objectContaining({ filename: 'door', metadata: 'castle' })));
+});
+
+test('tag suggestions are for the tag being typed and keep the earlier tags', async () => {
+  assetService.suggest.mockResolvedValue({ items: [{ name: 'pixel-art', count: 3 }], hasMore: false });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/search']}><SearchPage /></MemoryRouter>);
+  const tags = screen.getByRole('combobox', { name: 'Tags' });
+  await user.type(tags, 'environment, pix');
+  await user.click(await screen.findByRole('option', { name: 'pixel-art, 3 assets' }));
+  expect(assetService.suggest).toHaveBeenLastCalledWith({ field: 'tag', q: 'pix', exclude: ['environment'] });
+  expect(tags).toHaveValue('environment, pixel-art');
+  expect(assetService.search).not.toHaveBeenCalled();
+});
+
+test('a failed suggestion request does not stop searching', async () => {
+  assetService.search.mockResolvedValue(emptyResults);
+  assetService.suggest.mockRejectedValue(new Error('offline'));
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/search']}><SearchPage /></MemoryRouter>);
+  await user.type(screen.getByRole('combobox', { name: 'Asset name or filename' }), 'door');
+  await waitFor(() => expect(assetService.suggest).toHaveBeenCalled());
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Search assets' }));
+  await waitFor(() => expect(assetService.search).toHaveBeenCalledWith(expect.objectContaining({ filename: 'door' })));
+});
+
+test('empty tag entries and a trailing comma are dropped when searching', async () => {
+  assetService.search.mockResolvedValue(emptyResults);
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/search']}><SearchPage /></MemoryRouter>);
+  await user.type(screen.getByRole('combobox', { name: 'Tags' }), 'qa7t1, , qa7t2, ');
+  await user.click(screen.getByRole('button', { name: 'Search assets' }));
+  await waitFor(() => expect(assetService.search).toHaveBeenCalledWith(expect.objectContaining({ tags: 'qa7t1, qa7t2' })));
+  expect(await screen.findByText('Tags: qa7t1, qa7t2')).toBeInTheDocument();
 });
