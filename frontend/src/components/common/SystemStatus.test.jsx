@@ -22,7 +22,7 @@ test('a stopped AI worker shows that AI results are delayed instead of operation
   render(<SystemStatus />);
   expect(await screen.findByText('AI results delayed')).toBeInTheDocument();
   expect(screen.queryByText('Services operational')).not.toBeInTheDocument();
-  expect(screen.getByText('AI results delayed').closest('[title]')).toHaveAttribute('title', expect.stringContaining('ai worker: offline — The AI worker is not responding.'));
+  expect(screen.getByTitle(/ai worker: offline — The AI worker is not responding\./)).toHaveTextContent('AI results delayed');
 });
 
 test('everything online stays operational', async () => {

@@ -23,7 +23,7 @@ test('CSV preserves quoted records, formula literals and duplicate headings, and
   await user.click(screen.getByRole('button', { name: 'Source' }));
   expect(screen.getByLabelText('Source preview')).toHaveTextContent('"Welcome, ""pilot""');
   await user.click(screen.getByLabelText('Wrap lines'));
-  expect(screen.getByLabelText('Source preview').querySelector('pre')).toHaveClass('is-wrapped');
+  expect(within(screen.getByLabelText('Source preview')).getByText(/.*/, { selector: 'pre' })).toHaveClass('is-wrapped');
 });
 
 test('TSV handles quoted tabs; malformed CSV falls back to Source and row/cell limits are explicit', () => {
@@ -38,20 +38,24 @@ test('TSV handles quoted tabs; malformed CSV falls back to Source and row/cell l
 
 test('Markdown renders safe elements without loading images or rendering embedded HTML', async () => {
   const text = '# Field guide\n\n- A list\n\n| Item | Purpose |\n|---|---|\n| Beacon | Navigation |\n\n```js\nalert(1)\n```\n\n[reference](https://example.com/path) [unsafe](javascript:alert(1))\n\n![remote](https://example.com/pixel.png) ![local](./secret.png)\n\n<iframe src="https://example.com/embed"></iframe>';
-  const { container } = render(<TextAssetPreview format="md" text={text} />);
+  render(<TextAssetPreview format="md" text={text} />);
   expect(screen.getByRole('heading', { name: 'Field guide' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Beacon' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'reference' })).toHaveAttribute('rel', 'noopener noreferrer');
   expect(screen.queryByRole('link', { name: 'unsafe' })).not.toBeInTheDocument();
   expect(screen.getByText('[Image: remote]')).toBeInTheDocument();
-  expect(container.querySelector('img,iframe,script')).toBeNull();
+  // Include script elements, which Testing Library normally ignores.
+  expect(screen.queryAllByText(/.*/, { selector: 'img, iframe, script', ignore: false })).toHaveLength(0);
   await userEvent.click(screen.getByRole('button', { name: 'Source' }));
   expect(screen.getByLabelText('Source preview')).toHaveTextContent('<iframe src=');
 });
 
 test('GDScript source has line numbers and syntax highlighting without executing code', () => {
-  const { container } = render(<TextAssetPreview format="gd" text={'# Navigation\nfunc repair_beacon():\n\tpass'} />);
-  expect(screen.getByLabelText('Source preview')).toHaveTextContent('repair_beacon');
-  expect(container.querySelector('.token.comment')).toHaveTextContent('# Navigation');
-  expect(container.querySelectorAll('.text-asset-line-number')).toHaveLength(3);
+  render(<TextAssetPreview format="gd" text={'# Navigation\nfunc repair_beacon():\n\tpass'} />);
+  const preview = screen.getByLabelText('Source preview');
+  expect(preview).toHaveTextContent('repair_beacon');
+  expect(within(preview).getByText('# Navigation')).toHaveClass('token', 'comment');
+  const numbers = within(preview).getAllByText(/^\d+$/, { selector: '.text-asset-line-number' });
+  expect(numbers).toHaveLength(3);
+  numbers.forEach((number, index) => expect(number).toHaveTextContent(String(index + 1)));
 });

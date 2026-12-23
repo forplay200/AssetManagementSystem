@@ -1,4 +1,4 @@
-import { createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import UploadPage from './UploadPage';
@@ -45,7 +45,7 @@ test('the upload button explains why it is unavailable and the guide opens the m
   await user.upload(screen.getByLabelText('Asset file'), new File(['v'], 'clip.mp4'));
   expect(screen.queryByText('Choose a file to upload.')).not.toBeInTheDocument();
   expect(screen.getByText('Ready to upload.')).toBeInTheDocument();
-  const details = screen.getByText('Your file').closest('details');
+  const details = screen.getAllByRole('group').find(group => within(group).queryByText('Your file'));
   expect(details).toHaveAttribute('open');
   expect(details).toHaveTextContent('Video');
 });

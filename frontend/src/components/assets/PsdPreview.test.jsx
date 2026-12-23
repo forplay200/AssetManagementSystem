@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import PsdPreview from './PsdPreview';
 import { assetService } from '../../services/assetService';
 
@@ -11,9 +12,7 @@ test('a historical PSD without a composite does not request original bytes and l
   expect(screen.getByText(/has no saved composite preview/)).toBeInTheDocument();
   expect(assetService.getVersionPreview).not.toHaveBeenCalled();
   expect(assetService.getPsdLayers).not.toHaveBeenCalled();
-  const details = screen.getByText(/Layers ·/).closest('details');
-  details.open = true;
-  fireEvent(details, new Event('toggle'));
+  await userEvent.click(screen.getByText(/Layers ·/));
   expect(await screen.findByText('<script>Layer</script>')).toBeInTheDocument();
   expect(screen.getByText('Hidden')).toBeInTheDocument();
   expect(assetService.getPsdLayers).toHaveBeenCalledWith(1, expect.objectContaining({ versionId: 2, contentVersionId: 'v2' }));

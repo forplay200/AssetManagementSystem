@@ -44,10 +44,10 @@ test('returning to the asset in the same tab restores the lease and allows cance
   const { result, unmount } = renderHook(() => useAssetEditing(7, true, 'login:8'));
   await act(async () => { await result.current.start(); });
   unmount();
-  const reopened = renderHook(() => useAssetEditing(7, true, 'login:8'));
-  await waitFor(() => expect(reopened.result.current.session).toEqual(session));
+  const { result: reopened } = renderHook(() => useAssetEditing(7, true, 'login:8'));
+  await waitFor(() => expect(reopened.current.session).toEqual(session));
   expect(assetService.startEditing).toHaveBeenCalledTimes(1);
-  await act(async () => { await reopened.result.current.cancel(); });
+  await act(async () => { await reopened.current.cancel(); });
   expect(assetService.endEditing).toHaveBeenCalledWith(7, session);
   expect(getEditContext(7)).toBeUndefined();
 });
@@ -56,9 +56,9 @@ test('returning to the asset does not restore an expired lease that another edit
   await act(async () => { await result.current.start(); });
   unmount();
   remote = { locked: true, sessionId: 'another', holderName: 'Alice' };
-  const reopened = renderHook(() => useAssetEditing(7, true, 'login:8'));
-  await waitFor(() => expect(reopened.result.current.status).toEqual(remote));
-  expect(reopened.result.current.session).toBeNull();
+  const { result: reopened } = renderHook(() => useAssetEditing(7, true, 'login:8'));
+  await waitFor(() => expect(reopened.current.status).toEqual(remote));
+  expect(reopened.current.session).toBeNull();
   expect(getEditContext(7)).toBeUndefined();
 });
 test('disabled rollout makes no status or acquisition requests', async () => {
