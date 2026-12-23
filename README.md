@@ -1,162 +1,133 @@
-﻿# AI-Enhanced Collaborative Digital Asset Management Platform
+# Aether | AI-Enhanced Collaborative Digital Asset Management Platform
 
-A web-based platform for managing digital assets with AI-assisted tagging, version control, and role-based access control.
+Aether helps independent game developers organise, find and review game assets in shared workspaces. It keeps file versions, comments and activity history together. Members review AI suggestions before adding them to the repository.
 
-## Features
+## Run locally with Docker Compose
 
-- User authentication (JWT-based)
-- Role-based access control (System Administrator, Workspace Owner, Workspace Manager, Collaborator, User)
-- Asset upload/download with validation for images, audio, 3D models, scripts, and data files
-- AI-powered auto-tagging:
-  - Image tagging using CLIP
-  - Text tagging using KeyBERT
-  - Audio classification using YAMNet and transcription via Whisper
-  - 3D model metadata extraction
-- Advanced search and filtering by filename, metadata, tags, type, date, creator
-- Version management with change logs
-- Collaboration through comments and replies
-- Dashboard with analytics and recent activity
-- RESTful API with Swagger/OpenAPI documentation
-- Dockerized deployment with PostgreSQL, MinIO, and Redis
+Install Docker Desktop with Linux containers or Docker Engine with the Compose v2 plugin. Start Docker before continuing. The first build downloads several gigabytes of dependencies and model files. Allow extra disk space for the images and build cache, and keep the internet connection available during the first worker startup.
 
-## Extensible CLIP vocabulary
+The default configuration uses host ports 80, 3000, 5432, 9000 and 9001. Use a local development machine. The Compose file includes development credentials and publishes database and storage ports.
 
-Visual tagging uses the existing `openai/clip-vit-base-patch32` checkpoint with a versioned core vocabulary and explicitly approved workspace concepts. The initial vocabulary contains 93 image concepts, including 67 concepts usable with geometry-based 3D previews. The worker no longer reads `ai-service/tags.py`.
+### 1. Get the source
 
-In an asset's **AI enrichment** panel, open **Visual vocabulary** to approve a visible concept such as `katana`. Workspace Owners and Managers can select its applicable asset types and remove unused custom concepts. Use **Regenerate tags**, then **Refresh results**, to apply the current vocabulary to an existing asset.
+[Download the main branch as a ZIP](https://github.com/forplay200/AssetManagementSystem/archive/refs/heads/main.zip) and open the extracted folder containing `docker-compose.yml`, or run the following commands.
 
-See the vocabulary implementation and deployment notes and the Chapter 2 manual editing guide.
-
-## Architecture
-
-The system follows a microservices-inspired architecture:
-
-- **Frontend**: React.js with React Router and Axios
-- **Backend**: Node.js with Express.js, JWT authentication, Sequelize ORM
-- **AI Service**: Python FastAPI with ML models (CLIP, KeyBERT, YAMNet, Whisper)
-- **Database**: PostgreSQL for relational data
-- **Object Storage**: MinIO S3-compatible storage for binary assets
-- **Caching/Queue**: Redis for job queuing
-- **Communication**: REST APIs over HTTP/HTTPS
-
-## Prerequisites
-
-- Node.js 24.22.1 LTS or a newer patched Node.js 24 release (see `.nvmrc`)
-- Python (v3.11+)
-- Docker and Docker Compose (optional for containerized setup)
-- Git
-
-Node.js versions for local development, Docker builds, and CI are aligned. See
-the Node.js runtime update notes for security updates and rebuilding existing services.
-
-## Setup
-
-### 1. Clone the repository
-
-`ash
-git clone <repository-url>
+```sh
+git clone https://github.com/forplay200/AssetManagementSystem.git
 cd AssetManagementSystem
-`
+```
 
-### 2. Environment Setup
+### 2. Configure a fresh installation
 
-Copy the example environment file and configure it:
+In the project root, copy `.env.example` to `.env` once. Keep any existing configuration if you are updating an installation.
 
-`ash
+**PowerShell**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+**macOS or Linux**
+
+```sh
 cp .env.example .env
-# Edit .env to set your secrets and configuration
-`
+```
 
-### 3. Install Dependencies
+Edit the following entries in the root `.env` file before starting the containers.
 
-#### Backend
+| Setting | Local configuration |
+| --- | --- |
+| `JWT_SECRET` | Replace the example value with a unique random secret of at least 32 bytes. Keep it private. |
+| `ASSET_GOVERNANCE_ENABLED` | Set to `true` on a new installation to enable editing sessions, the recycle bin and workspace audit features. |
+| `ASSET_PURGE_ENABLED` | Leave at `false` to keep automatic permanent cleanup off during evaluation. |
+| `CORS_ORIGINS` | Keep `http://localhost` for the default frontend. |
 
-For local Excel workbook uploads, install `openpyxl==3.1.5` and `defusedxml==0.7.1` in the backend Python environment. Set `WORKBOOK_PYTHON` to that interpreter if needed. The backend Docker image includes both packages.
+### 3. Build and start the application
 
-`ash
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Compose builds the React frontend, Express backend, FastAPI service and Python worker. It also starts PostgreSQL, Redis and MinIO. No separate host installation of Node.js, Python or FFmpeg is needed for this setup.
+
+| Resource | Local URL |
+| --- | --- |
+| Aether web application | [http://localhost](http://localhost) |
+| Backend health check | [http://localhost:3000/api/health](http://localhost:3000/api/health) |
+| Swagger API documentation | [http://localhost:3000/api-docs](http://localhost:3000/api-docs) |
+
+The AI service listens on port 8000 inside the Compose network. The worker processes queued jobs separately. Check that the health response reports `ok` for PostgreSQL, Redis and MinIO and `online` for the AI worker. Model loading can take longer than web startup.
+
+### 4. Verify the first upload
+
+1. Open [Aether](http://localhost), register an account and sign in. A fresh database has no demonstration assets.
+2. Create a workspace to become its Workspace Owner.
+3. Upload a small English text file with several descriptive sentences. Open the asset and check its preview.
+4. Check **AI enrichment** after processing finishes. Review any suggestions before accepting them.
+5. Search for the file by name and open it from the results.
+
+If startup or processing stalls, inspect the service logs.
+
+```sh
+docker compose logs --tail=100 backend ai-service ai-worker
+```
+
+Stop the application with `docker compose down`. The named database and object storage volumes persist. Run `docker compose up -d` to start it again.
+
+## Workspace features
+
+- **Access and collaboration.** Workspace Owners manage membership and roles. Managers can edit assets they uploaded. Collaborators can preview assets and comment. System Administrators manage platform accounts and monitor services separately.
+- **Organisation and retrieval.** Organise assets in folders and search by name, metadata, tags, file type, upload date or creator. Search suggestions help complete queries.
+- **Version history.** Start an editing session to replace a file, review older versions or restore a previous version. Other members can see who is editing. The recycle bin supports recovery of deleted assets, and the audit log records workspace actions.
+- **AI suggestions.** Aether uses CLIP for visual suggestions, KeyBERT for text, YAMNet for audio classification and Whisper for transcription. Video analysis samples frames. Users can review suggested tags and image naming suggestions.
+
+### Visual vocabulary
+
+Visual tagging uses `openai/clip-vit-base-patch32` with a versioned core vocabulary and approved workspace concepts. The initial vocabulary contains 93 image concepts, including 67 usable with geometry-based 3D previews.
+
+In an asset's **AI enrichment** panel, open **Visual vocabulary** to approve a concept such as `katana`. Workspace Owners and Managers can select applicable asset types and remove unused custom concepts. Use **Regenerate tags**, then **Refresh results**, to apply the current vocabulary to an existing asset.
+
+### Selected file formats and limits
+
+- Text assets include TXT, Markdown, JSON, XML, CSV, TSV, YAML, C#, JavaScript and GDScript. Excel workbook previews support `.xlsx`.
+- Static TTF and OTF fonts have protected sample previews. PNG sprite sheets support single-clip grid playback and representative-frame suggestions.
+- Supported RGB PSD files retain the original artwork and expose saved-composite previews and read-only layer lists.
+- Video uploads support H.264 MP4 and MOV with optional AAC-LC audio, and VP8 or VP9 WebM with optional Opus or Vorbis audio. Limits are 100 MiB, 180 seconds and 1080p in either orientation.
+
+## Development and tests
+
+For frontend and backend development, use the Node.js 24 version specified in `.nvmrc`. Run the following from the project root.
+
+```sh
 cd backend
-npm install
-`
-
-#### AI Service
-`ash
-cd ../ai-service
-pip install -r requirements.txt
-`
-
-#### Frontend
-`ash
+npm ci
+npm test
 cd ../frontend
-npm install
-`
+npm ci
+npm test -- --watchAll=false --runInBand
+npm run build
+```
 
-### 4. Start the Services
+Some backend integration tests require an isolated test database. See `.env.example` before enabling them. Never point these tests at a working database.
 
-#### Option A: Using Docker Compose (recommended for development)
-`ash
-cd ..
-docker-compose up --build
-`
+For AI tests, use Python 3.11 in a fresh virtual environment with FFmpeg and ffprobe on the system path. From the project root, run the same commands as the AI test job.
 
-#### Option B: Manual Start
-1. Start the backend:
-   `ash
-   cd backend
-   npm start
-   `
-2. Start the AI service:
-   `ash
-   cd ../ai-service
-   uvicorn app.main:app --reload
-   `
-3. Start the frontend:
-   `ash
-   cd ../frontend
-   npm start
-   `
+```sh
+cd ai-service
+python -m pip install -r requirements-test.txt
+python -m pytest
+```
 
-### 5. Access the Application
+The test dependencies include the audio, text and PDF requirements. The tests do not require model checkpoints. For the full runtime, see `Dockerfile.ai`. The service entry point is `uvicorn main:app` and the separate worker entry point is `python -u worker.py`, both relative to `ai-service/`.
 
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:3000/api
-- API Documentation: http://localhost:3000/api-docs
-- AI Service: http://localhost:8000
-
-## API Documentation
-
-Once the backend is running, visit http://localhost:3000/api-docs to view the interactive Swagger UI with all available endpoints.
-
-## Usage
-
-Text assets support TXT, Markdown, JSON, XML, CSV, TSV, YAML, C#, JavaScript and GDScript. See text asset formats and limits.
-
-Static TTF and OTF fonts have protected sample previews. Static PNGs can opt into single-clip grid playback and representative-frame CLIP suggestions. See fonts and PNG sprite sheets.
-
-Standard RGB PSD assets preserve the original and expose protected saved-composite previews and read-only layer lists. See PSD source artwork.
-
-Video assets support H.264/AAC-LC MP4 and MOV, and VP8/VP9 WebM uploads (optional
-Opus/Vorbis audio for WebM; 100 MiB, 180 seconds, 1080p in either orientation), protected current/history playback and sampled-frame
-CLIP suggestions. Suggestions require Owner/original-uploader Manager review
-before becoming searchable tags. See video setup and validation
-for codec limits, migration, deployment, permissions and remaining evaluation work.
-See expanded media formats for WebP, TIFF, AAC M4A and MOV limits and AI behavior.
-
-1. Register a new account or log in with existing credentials.
-2. Upload assets through the interface.
-3. View AI-generated tags and edit them as needed.
-4. Organize assets with folders/categories (if implemented).
-5. Collaborate by leaving comments on assets.
-6. View version history and revert to previous versions if needed.
-7. Use the search bar to find assets quickly.
+For workbook uploads outside Docker, install `openpyxl==3.1.5` and `defusedxml==0.7.1` in the backend Python environment. Set `WORKBOOK_PYTHON` to that interpreter if needed.
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch (git checkout -b feature/amazing-feature)
-3. Commit your changes (git commit -m 'Add amazing feature')
-4. Push to the branch (git push origin feature/amazing-feature)
-5. Open a Pull Request
+Fork the repository, create a feature branch and open a pull request with the relevant test results.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License.

@@ -1,4 +1,7 @@
 # Unit tests deliberately avoid downloading model checkpoints.
+-r requirements-audio.txt
+-r requirements-text.txt
+-r requirements-pdf.txt
 pytest>=8,<10
 fastapi
 httpx

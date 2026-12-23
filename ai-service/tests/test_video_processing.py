@@ -171,10 +171,17 @@ def test_vfr_nonzero_start_and_rotation_preserve_actual_pts(tmp_path):
 def test_sparse_pts_gaps_are_not_reused_as_multiple_frames(tmp_path, sparse_frames, passes):
     import json, subprocess
     local = tmp_path / 'sparse.mp4'
-    expr = 'if(eq(N,0),0,if(eq(N,1),3,7))/TB' if sparse_frames == 3 else '7*PTS'
-    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=blue:s=160x120:r=1:d={sparse_frames}',
-        '-vf', 'setpts=' + expr.replace(',', r'\,'), '-fps_mode', 'vfr', '-c:v', 'libx264', '-threads', '1', str(local)], check=True)
-    duration = float(json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(local)]))['format']['duration'])
+    # Preserve the last frame's full second. Retiming a shorter clip can put
+    # the final PTS at the MP4 end time, so some decoders drop that frame.
+    timestamps = [0, 3, 7] if sparse_frames == 3 else [0, 7]
+    selection = '+'.join(rf'eq(n\,{t})' for t in timestamps)
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=1:d=8',
+        '-vf', 'select=' + selection, '-fps_mode', 'vfr', '-c:v', 'libx264', '-bf', '0', '-threads', '1', str(local)], check=True)
+    probe = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries',
+        'frame=pts_time:format=duration', '-of', 'json', str(local)]))
+    duration = float(probe['format']['duration'])
+    assert duration == pytest.approx(8)
+    assert [float(frame['pts_time']) for frame in probe['frames']] == pytest.approx(timestamps)
     class Tagger:
         def classify(self, *_):
             return ([], [], {})
